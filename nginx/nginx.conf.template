@@ -1,9 +1,9 @@
 server {
     listen 80;
-    server_name weather-forecast.com;
+    server_name ${SERVER_NAME};
     resolver 127.0.0.11 valid=30s;
 
-    location /forecast {
+    location ${BACKEND_BASE} {
         set $backend "http://app:8000";
         proxy_pass $backend;
         proxy_set_header Host $host;
@@ -12,7 +12,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    location /weather-forecast/ {
+    location ${FRONTEND_BASE} {
         set $frontend "http://frontend:5173";
         proxy_pass $frontend;
         proxy_set_header Host $host;
@@ -22,9 +22,5 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
-    }
-
-    location = /weather-forecast {
-        return 301 /weather-forecast/;
     }
 }

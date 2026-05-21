@@ -82,8 +82,8 @@ origins = [
     "http://localhost",
     "http://localhost:3000",
     "http://localhost:5173",
-    "http://weather-forecast.com",
-    "https://weather-forecast.com",
+    "http://weather-forecast.polytech",
+    "https://weather-forecast.polytech",
 ]
 
 app.add_middleware(
