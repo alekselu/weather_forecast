@@ -17,6 +17,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
   migrations:
     build: .
     container_name: weather_migrations
@@ -64,16 +65,26 @@ services:
       dockerfile: Dockerfile
     container_name: weather_frontend
     restart: always
-    ports:
-      - "5173:5173"
     depends_on:
       - app
     environment:
-      - VITE_API_URL=http://localhost:8000
+      - VITE_API_URL=/forecast
       - VITE_PORT=5173
     volumes:
       - ./app/frontend-app:/app
       - /app/node_modules
+
+  nginx:
+    image: nginx:stable-alpine
+    container_name: weather_nginx
+    restart: always
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - frontend
+      - app
 
   cron:
     build:

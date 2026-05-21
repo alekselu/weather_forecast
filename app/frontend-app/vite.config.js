@@ -11,5 +11,6 @@ export default defineConfig(({ mode }) => {
     server: {
       port: Number.isFinite(port) ? port : 5173,
     },
+    base: '/weather-forecast/',
   }
 })
