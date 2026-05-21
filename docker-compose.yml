@@ -69,6 +69,7 @@ services:
       - app
     environment:
       - VITE_API_URL=${BACKEND_BASE}
+      - FRONTEND_BASE=${FRONTEND_BASE}
       - VITE_PORT=5173
     volumes:
       - ./app/frontend-app:/app
@@ -82,7 +83,7 @@ services:
       - "80:80"
     environment:
       - SERVER_NAME=weather-forecast.polytech
-      - FRONTEND_BASE=/weather-forecast
+      - FRONTEND_BASE=${FRONTEND_BASE}
       - BACKEND_BASE=${BACKEND_BASE}
     volumes:
       - ./nginx/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
