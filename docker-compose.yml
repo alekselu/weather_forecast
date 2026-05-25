@@ -63,7 +63,7 @@ services:
     depends_on:
       - app
     environment:
-      - VITE_API_URL=http://app:8000
+      - VITE_API_URL=http://localhost:8000
       - VITE_PORT=5173
     volumes:
       - ./app/frontend-app:/app
@@ -88,4 +88,3 @@ services:
 
 volumes:
   postgres_data:
-
