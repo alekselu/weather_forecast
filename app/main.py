@@ -1,9 +1,10 @@
+import logging
 from fastapi import FastAPI, Query, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Any, Annotated, Dict
 from app import db
 from datetime import date
-from app.core.logging import setup_logging
+from app.core.logging import setup_logging, LoggerAdapter
 from app.schemas.forecast import ErrorResponse, ForecastResponse, HealthResponse
 from app.ml.model_registry import ModelRegistry, get_model_registry
 from app.services.forecast_service import ForecastService
@@ -11,9 +12,8 @@ from app.utils.structures import City, Coordinates
 from app.utils.geolocation import GeoCoder, get_geo_coder
 
 setup_logging()
-import logging
-
-logger = logging.getLogger(__name__)
+default_logger = logging.getLogger(__name__)
+logger = LoggerAdapter("MAIN", default_logger)
 
 app = FastAPI()
 

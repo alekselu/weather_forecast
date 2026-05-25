@@ -64,7 +64,7 @@ class ApiDbProxy:
                 name=city.name, latitude=coords.latitude, longitude=coords.longitude
             )
             if city.country_code != "ru":
-                logging.warning(
+                logger.warning(
                     f"For {city} country code: {city.country_code} will be ignored!"
                 )
             session.add(db_city)
@@ -123,7 +123,7 @@ class ApiDbProxy:
         db_lon = db_city.longitude
 
         if db_lat != response.coords.latitude or db_lon != response.coords.longitude:
-            logging.warning(
+            logger.warning(
                 f"For {city} coordinates from request {response.coords} "
                 f"and DB {Coordinates(db_lat, db_lon)} does not match"
             )
@@ -148,10 +148,10 @@ class ApiDbProxy:
 
             try:
                 session.commit()
-                logging.info(
+                logger.info(
                     f"Successfully inserted {len(weather_list)} records for city {city}"
                 )
             except Exception as e:
                 session.rollback()
-                logging.error(f"Insertion failed for city {city}: {e}")
+                logger.error(f"Insertion failed for city {city}: {e}")
                 raise
