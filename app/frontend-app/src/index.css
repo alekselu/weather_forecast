@@ -8,6 +8,7 @@
   --border: #d8e2df;
   --primary: #0f766e;
   --primary-strong: #115e59;
+  --primary-contrast: #ffffff;
   --primary-soft: rgba(15, 118, 110, 0.12);
   --danger: #b42318;
   --danger-soft: rgba(180, 35, 24, 0.11);
@@ -39,6 +40,7 @@
   --border: #31413e;
   --primary: #5eead4;
   --primary-strong: #2dd4bf;
+  --primary-contrast: #062521;
   --primary-soft: rgba(94, 234, 212, 0.12);
   --danger: #f97066;
   --danger-soft: rgba(249, 112, 102, 0.14);

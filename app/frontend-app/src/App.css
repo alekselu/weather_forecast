@@ -257,7 +257,7 @@ input:focus-visible {
 
 .submit-button {
   border-color: var(--primary);
-  color: #ffffff;
+  color: var(--primary-contrast);
   background: var(--primary);
 }
 
