@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from enum import Enum
 from functools import partial
-from dataclasses import dataclass
+from threading import RLock
+
 from geopy.adapters import AioHTTPAdapter
 from geopy.exc import GeocoderServiceError, GeocoderTimedOut, GeocoderUnavailable
 from geopy.extra.rate_limiter import AsyncRateLimiter
-from geopy.exc import GeocoderTimedOut, GeocoderUnavailable, GeocoderServiceError
-from app.core.exceptions import CityNotFoundError
 from geopy.geocoders import Nominatim
 from geopy.location import Location
+
 from app.utils.structures import City, Coordinates
 
 
@@ -50,6 +50,9 @@ class GeoCoder:
             self._process,
             min_delay_seconds=request_delay,
         )
+        self._cache_lock = RLock()
+        self._from_cache: dict[tuple[str, str], Coordinates] = {}
+        self._to_cache: dict[tuple[float, float], City] = {}
 
     async def _fetch_location_by(self, direction: Direction, **kwargs) -> Location:
         try:
@@ -74,16 +77,28 @@ class GeoCoder:
         self,
         place: City,
     ) -> Coordinates:
+        cache_key = (
+            place.name.strip().casefold(),
+            place.country_code.strip().casefold(),
+        )
+        with self._cache_lock:
+            cached_coords = self._from_cache.get(cache_key)
+        if cached_coords is not None:
+            return cached_coords
+
         loc: Location = await self._fetch_location_by(
             direction=Direction.FROM,
             query={
                 "city": place.name,
-                "country_code": place.country_code,
+                "countrycodes": place.country_code,
             },
             exactly_one=True,
         )
 
-        return Coordinates(float(loc.latitude), float(loc.longitude))
+        coords = Coordinates(float(loc.latitude), float(loc.longitude))
+        with self._cache_lock:
+            self._from_cache[cache_key] = coords
+        return coords
 
     @staticmethod
     def _extract_city_and_country_code(location: Location | None) -> City:
@@ -108,6 +123,12 @@ class GeoCoder:
         )
 
     async def fetch_location_to(self, coords: Coordinates) -> City:
+        cache_key = (round(coords.latitude, 6), round(coords.longitude, 6))
+        with self._cache_lock:
+            cached_city = self._to_cache.get(cache_key)
+        if cached_city is not None:
+            return cached_city
+
         loc: Location = await self._fetch_location_by(
             direction=Direction.TO,
             query=(coords.latitude, coords.longitude),
@@ -116,7 +137,10 @@ class GeoCoder:
             language="en",
         )
 
-        return self._extract_city_and_country_code(loc)
+        city = self._extract_city_and_country_code(loc)
+        with self._cache_lock:
+            self._to_cache[cache_key] = city
+        return city
 
 
 # Module-level singleton
