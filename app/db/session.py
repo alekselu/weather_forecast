@@ -1,10 +1,11 @@
 import logging
-from dataclasses import dataclass, field
+import os
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from typing import Generator
 
-from sqlalchemy import create_engine, Engine
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy import Engine, create_engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.logging import LoggerAdapter
 from app.utils.utils import DATABASE_URL
@@ -15,10 +16,28 @@ logger = LoggerAdapter("SESSION", default_logger)
 
 def _create_engine() -> Engine:
     try:
-        return create_engine(DATABASE_URL)
+        return create_engine(
+            DATABASE_URL,
+            pool_pre_ping=True,
+            pool_size=_env_int("DB_POOL_SIZE", 5),
+            max_overflow=_env_int("DB_MAX_OVERFLOW", 10),
+            pool_timeout=_env_int("DB_POOL_TIMEOUT", 30),
+            pool_recycle=_env_int("DB_POOL_RECYCLE", 1800),
+        )
     except Exception as e:
         logger.critical(f"ERROR occurred while creating engine: {e}")
         raise
+
+
+def _env_int(name: str, default: int) -> int:
+    raw_value = os.getenv(name)
+    if raw_value is None or raw_value.strip() == "":
+        return default
+
+    try:
+        return int(raw_value)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be an integer, got {raw_value!r}") from exc
 
 
 @dataclass(frozen=True)

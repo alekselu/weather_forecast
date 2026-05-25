@@ -8,13 +8,17 @@ Replace ModelStub with a real ModelAdapter when the model artifact exists.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from datetime import date
+from threading import RLock
 from typing import Optional
-import logging
-from app.ml.core.base_model import BaseModel, ModelStub
+
 import pandas as pd
+
+from app.core.exceptions import ModelNotAvailableError
+from app.ml.core.base_model import BaseModel, ModelStub
 
 logger = logging.getLogger(__name__)
 
@@ -51,30 +55,38 @@ class ModelRegistry:
 
     def __init__(self) -> None:
         self._model: Optional[BaseModel] = None
+        self._lock = RLock()
 
     def load(self, model: BaseModel) -> None:
         """Load initial model (call on startup)."""
-        self._model = model
+        with self._lock:
+            self._model = model
         logger.info(f"model_loaded, version = {model.version}")
 
     def swap(self, new_model: BaseModel) -> None:
         """Atomically replace the current model (hot-swap during retraining)."""
-        old_version = self._model.version if self._model else "none"
-        self._model = new_model
+        with self._lock:
+            old_version = self._model.version if self._model else "none"
+            self._model = new_model
         logger.info(f"model_swapped, old={old_version}, new={new_model.version}")
 
     @property
     def is_ready(self) -> bool:
-        return self._model is not None and self._model.is_ready
+        with self._lock:
+            return self._model is not None and self._model.is_ready
 
     @property
     def current_version(self) -> str:
-        return self._model.version if self._model else "none"
+        with self._lock:
+            return self._model.version if self._model else "none"
 
     def predict(self, history: pd.DataFrame, horizon: int) -> float:
-        if not self.is_ready:
-            raise Exception("Registry has no loaded model")
-        return self._model.predict(history, horizon)
+        with self._lock:
+            model = self._model
+
+        if model is None or not model.is_ready:
+            raise ModelNotAvailableError("Registry has no loaded model")
+        return model.predict(history, horizon)
 
 
 _registry = ModelRegistry()

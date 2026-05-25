@@ -38,19 +38,27 @@ services:
       db:
         condition: service_healthy
     environment:
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      APP_WORKERS: ${APP_WORKERS:-2}
+      APP_RELOAD: ${APP_RELOAD:-false}
       DB_HOST: ${POSTGRES_HOST}
       DB_NAME: ${POSTGRES_DB}
       DB_USER: ${POSTGRES_USER}
       DB_PASSWORD: ${POSTGRES_PASSWORD}
       DB_PORT: ${POSTGRES_PORT}
       DATABASE_URL: ${DATABASE_URL}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
+      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
       - .:/app
     ports:
       - "8000:8000"
     command: >
-      uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      python -m app.server
 
   frontend:
     build:

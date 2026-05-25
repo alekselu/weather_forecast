@@ -19,3 +19,9 @@ class ExternalAPIError(WeatherForecastError):
         self.service = service
         self.detail = detail
         super().__init__(f"External API error [{service}]: {detail}")
+
+
+class ModelNotAvailableError(WeatherForecastError):
+    """Raised when forecast model is not loaded or cannot serve predictions."""
+
+    pass
