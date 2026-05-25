@@ -193,12 +193,12 @@ function App() {
   return (
     <main className="app-shell">
       <header className="topbar">
-        <div className="brand" aria-label="Weather Forecast">
+        <div className="brand" aria-label="Прогноз погоды">
           <span className="brand-mark">
             <CloudSun size={24} strokeWidth={2.2} />
           </span>
           <div>
-            <p className="eyebrow">Weather Forecast</p>
+            <p className="eyebrow">Прогноз погоды</p>
             <h1>Прогноз погоды</h1>
           </div>
         </div>
@@ -360,7 +360,7 @@ function ForecastPanel({
           <AlertTriangle size={48} />
         </div>
         <h2>Не удалось получить прогноз</h2>
-        <p>{error.message || 'Backend вернул ошибку.'}</p>
+        <p>{error.message || 'Бэкенд вернул ошибку.'}</p>
         <button className="secondary-button" type="button" onClick={onRetry}>
           <RefreshCw size={17} />
           Повторить
@@ -471,7 +471,7 @@ function SummaryCards({ forecast, view }) {
         icon={<MapPin size={24} />}
         label="Локация"
         value={formatCoords(forecast.coords || forecast.payload?.coords)}
-        detail={forecast.payload?.model_version || 'данные backend'}
+        detail={forecast.payload?.model_version || 'данные бэкенда'}
       />
     </div>
   )
@@ -645,9 +645,9 @@ function NoStructuredData({ forecast }) {
       <div className="empty-visual">
         <Cloud size={44} />
       </div>
-      <h3>Structured payload пока пуст</h3>
+      <h3>Структурированный ответ пока пуст</h3>
       <p>
-        Backend ответил для {forecast.city}, но в payload нет массивов hourly или daily,
+        Бэкенд ответил для {forecast.city}, но в payload нет массивов hourly или daily,
         из которых можно построить карточки и графики.
       </p>
       <div className="mini-facts">
@@ -737,7 +737,7 @@ async function fetchForecast(query, signal) {
 
   if (!response.ok) {
     const detail = body?.detail || body?.error || body
-    throw new Error(detail || `Backend error: ${response.status}`)
+    throw new Error(detail || `Ошибка бэкенда: ${response.status}`)
   }
 
   return body
