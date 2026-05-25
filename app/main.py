@@ -119,6 +119,9 @@ async def get_forecast(
         coords: Coordinates = await geocoder.fetch_location_from(
             City(city, country_code)
         )
+        logger.debug(
+            f"For city: {city}, country: {country_code} get lat: {coords.latitude} and long: {coords.longitude}"
+        )
         result["coords"] = str(coords)
     except Exception as e:
         result["coords"] = str(e)
