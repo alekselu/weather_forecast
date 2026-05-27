@@ -143,6 +143,30 @@ class Trainer:
         #     ensemble.register_model(target, model)
         return ensemble
 
+    def train_city_blocking(
+        self, city_key: str, city_name: str
+    ) -> dict[str, SARIMAXForecaster]:
+        """
+        Обучает модели только для одного города.
+        Читает данные из БД (уже записаны HistoricalDataFetcher).
+        Возвращает {target: model} — без изменения self._registry,
+        чтобы регистрацию делал вызывающий код атомарно.
+        """
+        conn = get_db_connections()
+        with conn.session_scope() as session:
+            # тот же SELECT, что и в _train_blocking, но с фильтром по city_key
+            stmt = select(...).where(City.latitude == lat, City.longitude == lon)
+            df = pd.read_sql(stmt, session.bind, parse_dates={"date": "%Y-%m-%d"})
+
+        models: dict[str, SARIMAXForecaster] = {}
+        for target in DAILY_PARAMS:
+            X = df[["date", "latitude", "longitude"]]
+            y = df[target]
+            model = SARIMAXForecaster(order=(2, 1, 0))
+            model.fit(X, y)
+            models[target] = model
+        return models
+
     def _save(self, ensemble: ForecasterGate, version: str) -> None:
         import os, json, joblib
 

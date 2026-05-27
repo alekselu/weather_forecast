@@ -28,6 +28,9 @@ from app.ml.trainer import Trainer
 from app.ml.predictor import Predictor
 from app.ml.routers import predict, health, retrain
 from app.config import settings
+from app.ml.training.city_trainer import CityTrainer
+from app.ml.training.historical_fetcher import HistoricalDataFetcher
+from app.ml.training.training_registry import TrainingRegistry, TrainingStatus
 
 setup_logging()
 default_logger = logging.getLogger(__name__)
@@ -36,6 +39,9 @@ logger = LoggerAdapter("MAIN", default_logger)
 registry = ModelRegistry()
 trainer = Trainer(registry, model_path=settings.MODEL_PATH)
 predictor = Predictor(registry)
+training_registry = TrainingRegistry()
+fetcher = HistoricalDataFetcher()
+city_trainer = CityTrainer(training_registry, registry, fetcher, trainer)
 scheduler = AsyncIOScheduler()
 
 
@@ -44,6 +50,8 @@ async def lifespan(app: FastAPI):
     app.state.registry = registry
     app.state.predictor = predictor
     app.state.trainer = trainer
+    app.state.training_registry = training_registry  # ← новое
+    app.state.city_trainer = city_trainer
     # ── Start ──────────────────────────────────────────────────────────────
     import os
 
@@ -67,9 +75,10 @@ async def lifespan(app: FastAPI):
     scheduler.start()
     yield
     # ── Stopping ──────────────────────────────────────────────────────────
-    scheduler.shutdown(wait=False)
     client = get_ml_client()
     await client.aclose()
+    await fetcher.aclose()
+    scheduler.shutdown(wait=False)
 
 
 app = FastAPI(title="Weather Forecast Service", lifespan=lifespan)
@@ -176,20 +185,41 @@ async def get_forecast(
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Geocoder error: {e}")
 
+    city_key = f"{round(coords.latitude, 2)},{round(coords.longitude, 2)}"
+    training_reg: TrainingRegistry = req.app.state.training_registry
+    city_trainer: CityTrainer = req.app.state.city_trainer
+
+    # ── Проверка наличия модели ───────────────────────────────────────
+    model_ready = req.app.state.registry.has_city(city_key)  # новый метод ModelRegistry
+
+    if not model_ready:
+        current_status = training_reg.status(city_key)
+
+        if current_status in (TrainingStatus.PENDING, TrainingStatus.RUNNING):
+            raise HTTPException(
+                status_code=503,
+                detail=f"Model for '{city}' is currently training. Retry later.",
+            )
+
+        # Первый запрос для города — запускаем фоновый job
+        reserved = await training_reg.try_start(city_key)
+        if reserved:
+            asyncio.create_task(city_trainer.train_city(city_key, city, coords))
+
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"No model found for '{city}'. "
+                "Training has been started. Retry in a few minutes."
+            ),
+        )
+
     # ── 4. ML container query ───────────────────────────────────────────
-    ml_request = MLPredictRequest(
+    predict_request = PredictRequest(
         latitude=coords.latitude,
         longitude=coords.longitude,
-        start_date=start_date,
-        end_date=end_date,
-        hourly=hourly_params,
-        daily=daily_params,
-    )
-    predict_request = PredictRequest(
-        # latitude=coords.latitude,
-        # longitude=coords.longitude,
-        latitude=59.57,
-        longitude=30.19,
+        # latitude=59.57,
+        # longitude=30.19,
         start_date=start_date,
         end_date=end_date,
         hourly=hourly_params,
