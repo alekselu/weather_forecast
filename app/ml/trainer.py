@@ -18,6 +18,9 @@ from app.ml.tuning.sarimax.tuner import SARIMAXTuner
 logger = logging.getLogger(__name__)
 
 
+TRUE_TRAIN = False
+
+
 class Trainer:
     def __init__(self, registry: ModelRegistry, model_path: str) -> None:
         self._registry = registry
@@ -91,7 +94,7 @@ class Trainer:
                 session.bind,
                 parse_dates={"date": "%Y-%m-%d"},
             )
-        print("Training...")
+        logger.info("Training...")
         # df = pd.read_csv(
         #     Path(__file__).parent.parent.parent / "tests/fixtures/data_2023_2026.csv",
         #     parse_dates=["time"],
@@ -114,14 +117,19 @@ class Trainer:
                 lat = city_df.iloc[0]["latitude"]
                 lon = city_df.iloc[0]["longitude"]
                 city_coords = f"{lat},{lon}"
-                tuner = SARIMAXTuner(target=target, city=city_coords)
                 X = city_df[["date", "latitude", "longitude"]]
                 y = city_df[target]
-                result = tuner.tune(X, y)
-                best_params = result.best_params
-                model = SARIMAXForecaster(
-                    order=(best_params["p"], best_params["q"], best_params["q"])
-                )
+                if TRUE_TRAIN:
+                    tuner = SARIMAXTuner(target=target, city=city_coords)
+                    result = tuner.tune(X, y)
+                    best_params = result.best_params
+                    model = SARIMAXForecaster(
+                        order=(best_params["p"], best_params["q"], best_params["q"])
+                    )
+                else:
+                    model = SARIMAXForecaster(
+                        order=(2, 1, 0),
+                    )
                 model.fit(X, y)
                 # WARNING заменить на название города или его id?
                 ensemble.register_model(target=target, model=model, city=city_coords)
