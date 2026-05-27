@@ -51,7 +51,7 @@ async def lifespan(app: FastAPI):
     ensemble_pkl = os.path.join(settings.MODEL_PATH, "ensemble.pkl")
     print("In life span")
     if os.path.exists(ensemble_pkl):
-        print("Loading saved model...")
+        print(f"Loading saved model from {os.path.abspath(ensemble_pkl)}...")
         await registry.load_from_disk(settings.MODEL_PATH)
     else:
         print("Training model...")
