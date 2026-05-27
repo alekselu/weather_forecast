@@ -8,7 +8,9 @@ from app.router.messages.messages import (
 from app.router.router import AsyncRouter
 from app.utils.structures import Coordinates, TimePeriod
 from app.db.utils import get_db_connections
-from app.db.models import WeatherDaily, WeatherHourly, City as CityModel
+from app.db.models.weather_daily import WeatherDaily
+from app.db.models.weather_hourly import WeatherHourly
+from app.db.models.city import City as CityModel
 
 from datetime import datetime
 from sqlalchemy.orm import Session
