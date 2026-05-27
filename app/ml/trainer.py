@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.params import DAILY_PARAMS
 import pandas as pd
 from pathlib import Path
+from app.ml.tuning.sarimax.tuner import SARIMAXTuner
 
 logger = logging.getLogger(__name__)
 
@@ -109,15 +110,21 @@ class Trainer:
         ensemble = ForecasterGate()
         for city, city_df in city_dfs.items():
             for target in DAILY_PARAMS:
-                print(f"Training {target}...")
-                X = city_df[["date", "latitude", "longitude"]]
-                y = city_df[target]
+                print(f"Training {target} for {city}...")
                 lat = city_df.iloc[0]["latitude"]
                 lon = city_df.iloc[0]["longitude"]
-                model = SARIMAXForecaster()
+                city_coords = f"{lat},{lon}"
+                tuner = SARIMAXTuner(target=target, city=city_coords)
+                X = city_df[["date", "latitude", "longitude"]]
+                y = city_df[target]
+                result = tuner.tune(X, y)
+                best_params = result.best_params
+                model = SARIMAXForecaster(
+                    order=(best_params["p"], best_params["q"], best_params["q"])
+                )
                 model.fit(X, y)
                 # WARNING заменить на название города или его id?
-                ensemble.register_model(target=target, model=model, city=f"{lat},{lon}")
+                ensemble.register_model(target=target, model=model, city=city_coords)
         # пример:
         # for target in TARGETS:
         #     X, y = load_training_data(target)
@@ -133,6 +140,7 @@ class Trainer:
 
         path = self._model_path
         os.makedirs(path, exist_ok=True)
+        print("Saving to: ", path)
         joblib.dump(ensemble, os.path.join(path, "ensemble.pkl"))
         with open(os.path.join(path, "meta.json"), "w") as f:
             json.dump({"version": version}, f)

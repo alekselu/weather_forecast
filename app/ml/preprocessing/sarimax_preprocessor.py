@@ -15,7 +15,7 @@ class SARIMAXPreprocessor(DatasetPreprocessor):
         X: pd.DataFrame,
         y: pd.Series = None,
     ):
-        print("Preprocessing...")
+        # print("Preprocessing...")
         X = X.copy()
         X = self.calendar_builder.transform(X)
         X = X.drop(

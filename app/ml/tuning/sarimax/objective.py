@@ -10,7 +10,7 @@ class SARIMAXObjective:
         self,
         X,
         y,
-        n_splits=3,
+        n_splits=5,
     ):
         self.X = X
         self.y = y
@@ -23,7 +23,7 @@ class SARIMAXObjective:
             trial.suggest_int("q", 0, 3),
         )
         tscv = TimeSeriesSplit(n_splits=self.n_splits)
-        tscv = VaryingStepSeriesSplit()
+        # tscv = VaryingStepSeriesSplit()
         maes = []
         for train_idx, val_idx in tscv.split(self.X):
             X_train = self.X.iloc[train_idx]

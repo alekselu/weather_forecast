@@ -31,7 +31,7 @@ class SARIMAXForecaster(ForecastModel):
         ]
 
     def _prepare(self, X: pd.DataFrame, y: pd.Series | None = None):
-        print("In prepare")
+        # print("In prepare")
         df, y_out = self.preprocessor.transform(X, y)
         X_out = df[self.exog_cols].copy()
         return X_out, y_out
