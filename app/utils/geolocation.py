@@ -132,4 +132,3 @@ _geo_coder = GeoCoder()
 
 def get_geo_coder() -> GeoCoder:
     return _geo_coder
-
