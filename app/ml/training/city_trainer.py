@@ -1,6 +1,10 @@
-# app/ml/training/city_trainer.py
 import asyncio
 import logging
+from app.ml.training.training_registry import TrainingRegistry
+from app.ml.registry import ModelRegistry
+from app.ml.training.historical_fetcher import HistoricalDataFetcher
+from app.ml.trainer import Trainer
+from app.utils.structures import Coordinates
 
 logger = logging.getLogger(__name__)
 
