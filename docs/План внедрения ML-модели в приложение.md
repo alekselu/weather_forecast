@@ -33,8 +33,8 @@
 │  weather_ml  (FastAPI, порт 8001)                            │
 │  ┌──────────────┐  ┌──────────────────────────────────────┐ │
 │  │ POST /predict│  │  ModelRegistry  (asyncio.Lock)       │ │
-│  │ GET  /health │  │  ForecasterEnsemble  (активная)      │ │
-│  │ POST /retrain│  │  ForecasterEnsemble  (staging)       │ │
+│  │ GET  /health │  │  ForecasterGate  (активная)      │ │
+│  │ POST /retrain│  │  ForecasterGate  (staging)       │ │
 │  └──────────────┘  └──────────────────────────────────────┘ │
 │  ┌──────────────────────────────────────────────────────────┐ │
 │  │  APScheduler: retrain job (cron)                        │ │
@@ -321,7 +321,7 @@ ml_service/
 │   └── ml/                   # перенос существующего кода без изменений
 │       ├── models/
 │       │   └── xgb_forecaster.py
-│       ├── ensemble.py       # ForecasterEnsemble
+│       ├── ensemble.py       # ForecasterGate
 │       └── tuning/
 ```
 
@@ -373,7 +373,7 @@ class RetrainResponse(BaseModel):
 
 ```python
 """
-ModelRegistry — zero-downtime замена ForecasterEnsemble.
+ModelRegistry — zero-downtime замена ForecasterGate.
 
 Принцип:
   - _active  — текущий ансамбль, используется для предсказаний (только чтение).
@@ -389,22 +389,22 @@ import logging
 from datetime import datetime
 from typing import Optional
 
-from app.ml.ensemble import ForecasterEnsemble
+from app.ml.ensemble import ForecasterGate
 
 logger = logging.getLogger(__name__)
 
 
 class ModelRegistry:
     def __init__(self) -> None:
-        self._active:    Optional[ForecasterEnsemble] = None
-        self._staging:   Optional[ForecasterEnsemble] = None
+        self._active:    Optional[ForecasterGate] = None
+        self._staging:   Optional[ForecasterGate] = None
         self._lock:      asyncio.Lock = asyncio.Lock()
         self._version:   str  = "none"
         self._retraining: bool = False
 
     # ── Чтение (без блокировки) ─────────────────────────────────────────────
     @property
-    def active(self) -> Optional[ForecasterEnsemble]:
+    def active(self) -> Optional[ForecasterGate]:
         return self._active
 
     @property
@@ -421,7 +421,7 @@ class ModelRegistry:
     # ── Инициализация при старте ────────────────────────────────────────────
     async def load_from_disk(self, path: str) -> None:
         """Загрузить сохранённый ансамбль при старте контейнера."""
-        ensemble = ForecasterEnsemble.load(path)  # см. 3.5
+        ensemble = ForecasterGate.load(path)  # см. 3.5
         async with self._lock:
             self._active  = ensemble
             self._version = self._read_version(path)
@@ -436,7 +436,7 @@ class ModelRegistry:
             self._retraining = True
         return True
 
-    def set_staging(self, ensemble: ForecasterEnsemble) -> None:
+    def set_staging(self, ensemble: ForecasterGate) -> None:
         """Вызывается из потока обучения (executor) — без await."""
         self._staging = ensemble
 
@@ -469,7 +469,7 @@ class ModelRegistry:
 ### 3.4 `ml_service/app/predictor.py`
 
 ```python
-"""Оркестрация predict-потока: данные → ForecasterEnsemble → ответ."""
+"""Оркестрация predict-потока: данные → ForecasterGate → ответ."""
 from datetime import date, timedelta
 from typing import Any
 import pandas as pd
@@ -557,7 +557,7 @@ import logging
 from datetime import datetime
 
 from app.registry import ModelRegistry
-from app.ml.ensemble import ForecasterEnsemble
+from app.ml.ensemble import ForecasterGate
 
 logger = logging.getLogger(__name__)
 
@@ -591,16 +591,16 @@ class Trainer:
             logger.exception("Retraining failed: %s", e)
             await self._registry.abort_retraining()
 
-    def _train_blocking(self) -> ForecasterEnsemble:
+    def _train_blocking(self) -> ForecasterGate:
         """
         Синхронный блок обучения — выполняется в executor.
-        Здесь используется существующий ForecasterEnsemble + XGBTuner.
+        Здесь используется существующий ForecasterGate + XGBTuner.
         """
-        from app.ml.ensemble import ForecasterEnsemble
+        from app.ml.ensemble import ForecasterGate
         from app.ml.models.xgb_forecaster import XGBForecaster
         from app.ml.tuning.xgb.tuner import XGBTuner
         # ... загрузить данные из БД, обучить, вернуть новый ансамбль
-        ensemble = ForecasterEnsemble()
+        ensemble = ForecasterGate()
         # пример:
         # for target in TARGETS:
         #     X, y = load_training_data(target)
@@ -611,7 +611,7 @@ class Trainer:
         #     ensemble.register_model(target, model)
         return ensemble
 
-    def _save(self, ensemble: ForecasterEnsemble, version: str) -> None:
+    def _save(self, ensemble: ForecasterGate, version: str) -> None:
         import os, json, joblib
         path = self._model_path
         os.makedirs(path, exist_ok=True)
@@ -620,13 +620,13 @@ class Trainer:
             json.dump({"version": version}, f)
 ```
 
-**Добавить `save`/`load` в `ForecasterEnsemble`:**
+**Добавить `save`/`load` в `ForecasterGate`:**
 
 ```python
 # ml_service/app/ml/ensemble.py — дополнение к существующему классу
 import joblib, os
 
-class ForecasterEnsemble:
+class ForecasterGate:
     # ... существующий код ...
 
     def save(self, path: str) -> None:
@@ -634,7 +634,7 @@ class ForecasterEnsemble:
         joblib.dump(self, os.path.join(path, "ensemble.pkl"))
 
     @classmethod
-    def load(cls, path: str) -> "ForecasterEnsemble":
+    def load(cls, path: str) -> "ForecasterGate":
         return joblib.load(os.path.join(path, "ensemble.pkl"))
 ```
 
@@ -935,7 +935,7 @@ sqlalchemy>=2.0
 |-----|-----------|-----------|
 | **1** | Создать `ml_service/` со скелетом (schemas, registry, health) — ML отвечает на `/health` | — |
 | **2** | Добавить `ml` в docker-compose, проверить healthcheck | Шаг 1 |
-| **3** | Реализовать `ForecasterEnsemble.save/load`, базовый `Trainer._train_blocking` | Шаг 1 |
+| **3** | Реализовать `ForecasterGate.save/load`, базовый `Trainer._train_blocking` | Шаг 1 |
 | **4** | Реализовать `Predictor.predict` + роутер `/predict` | Шаги 1–3 |
 | **5** | Обновить `ForecastResponse`, добавить `app/params.py` | — |
 | **6** | Реализовать `MLClient`, обновить эндпоинт `/forecast` | Шаги 4–5 |

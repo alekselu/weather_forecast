@@ -181,7 +181,7 @@ class TestPredictorWithCSVHistory:
     """
     Predictor.predict() вызывается с реальными данными из CSV.
     SQLAlchemy Session мокируется — возвращает данные из CSV.
-    ForecasterEnsemble использует реальный FakeEnsemble из conftest.
+    ForecasterGate использует реальный FakeEnsemble из conftest.
 
     Цель: проверить длины рядов, типы, отсутствие NaN в ответе.
     Качество предсказаний — за пределами этих тестов (уже покрыто fit-predict).

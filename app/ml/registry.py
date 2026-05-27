@@ -1,5 +1,5 @@
 """
-ModelRegistry — zero-downtime replacement of ForecasterEnsemble.
+ModelRegistry — zero-downtime replacement of ForecasterGate.
 
 Principle:
   - _active  — current ensemble, used for predictions (readonly).
@@ -13,22 +13,22 @@ import logging
 import datetime
 from typing import Optional
 
-from app.ml.models.forecaster_ensemble import ForecasterEnsemble
+from app.ml.models.forecaster_ensemble import ForecasterGate
 
 logger = logging.getLogger(__name__)
 
 
 class ModelRegistry:
     def __init__(self) -> None:
-        self._active: Optional[ForecasterEnsemble] = None
-        self._staging: Optional[ForecasterEnsemble] = None
+        self._active: Optional[ForecasterGate] = None
+        self._staging: Optional[ForecasterGate] = None
         self._lock: asyncio.Lock = asyncio.Lock()
         self._version: str = "none"
         self._retraining: bool = False
 
     # ── Read (non blocking) ─────────────────────────────────────────────
     @property
-    def active(self) -> Optional[ForecasterEnsemble]:
+    def active(self) -> Optional[ForecasterGate]:
         return self._active
 
     @property
@@ -45,7 +45,7 @@ class ModelRegistry:
     # ── Init at start ────────────────────────────────────────────
     async def load_from_disk(self, path: str) -> None:
         """Load saved ensemble when the container starts."""
-        ensemble = ForecasterEnsemble.load(path)
+        ensemble = ForecasterGate.load(path)
         async with self._lock:
             self._active = ensemble
             self._version = self._read_version(path)
@@ -60,7 +60,7 @@ class ModelRegistry:
             self._retraining = True
         return True
 
-    def set_staging(self, ensemble: ForecasterEnsemble) -> None:
+    def set_staging(self, ensemble: ForecasterGate) -> None:
         """Called from the training thread (executor) — without await."""
         self._staging = ensemble
 

@@ -1,4 +1,4 @@
-"""Orchestration of predict-flow: data -> ForecasterEnsemble -> Response."""
+"""Orchestration of predict-flow: data -> ForecasterGate -> Response."""
 from datetime import date, timedelta
 from pathlib import Path
 import pandas as pd
@@ -50,12 +50,12 @@ class Predictor:
                 y_history=y_history_h,
             )
             result.hourly[target] = [round(float(v), 2) for v in preds]
-
+        print("Returning result...")
         return result
 
     def _build_features(self, lat, lon, dates) -> pd.DataFrame:
         df = pd.DataFrame()
-        df["date"] = dates
+        df["date"] = pd.to_datetime(dates)
         df["lat"] = lat
         df["lon"] = lon
         return df
@@ -66,7 +66,7 @@ class Predictor:
     def _load_history(self, lat, lon, target) -> tuple[pd.DataFrame, pd.Series]:
         """WARNING: Заглушка до тех пор, пока данные не будут положены в БД."""
         df = pd.read_csv(
-            Path(__file__).parent.parent.parent / "tests/fixtures/data_2023_2026.csv",
+            Path(__file__).parent.parent.parent / "data_2023_2026_full.csv",
             parse_dates=["time"],
             date_format="%Y-%m-%d",
         ).rename(columns={"time": "date"})

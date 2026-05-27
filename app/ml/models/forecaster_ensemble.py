@@ -4,7 +4,7 @@ import joblib, os
 from app.ml.core.forecast_model import ForecastModel
 
 
-class ForecasterEnsemble:
+class ForecasterGate:
     def __init__(self):
         self.models = defaultdict(dict)
         self.is_global = {}
@@ -31,7 +31,7 @@ class ForecasterEnsemble:
             model = self.models[target].get(city)
         if model is None:
             raise ValueError(f"No model found for {target} in {city}")
-
+        print("Chose model")
         return model.predict(X_future, X_history, y_history)
 
     def save(self, path: str) -> None:
@@ -39,5 +39,5 @@ class ForecasterEnsemble:
         joblib.dump(self, os.path.join(path, "ensemble.pkl"))
 
     @classmethod
-    def load(cls, path: str) -> "ForecasterEnsemble":
+    def load(cls, path: str) -> "ForecasterGate":
         return joblib.load(os.path.join(path, "ensemble.pkl"))

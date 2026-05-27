@@ -32,7 +32,6 @@ DAILY_PARAMS: frozenset[str] = frozenset(
         "sunshine_duration",
         "uv_index_max",
         "daylight_duration",
-        "weather_code",
     }
 )
 

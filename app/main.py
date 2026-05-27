@@ -47,8 +47,10 @@ async def lifespan(app: FastAPI):
     ensemble_pkl = os.path.join(settings.MODEL_PATH, "ensemble.pkl")
     print("In life span")
     if os.path.exists(ensemble_pkl):
+        print("Loading saved model...")
         await registry.load_from_disk(settings.MODEL_PATH)
     else:
+        print("Training model...")
         await trainer.run()
     # ── Retraining scheduler ────────────────────────────────────────────
     scheduler.add_job(
@@ -177,8 +179,10 @@ async def get_forecast(
         daily=daily_params,
     )
     predict_request = PredictRequest(
-        latitude=coords.latitude,
-        longitude=coords.longitude,
+        # latitude=coords.latitude,
+        # longitude=coords.longitude,
+        latitude=59.57,
+        longitude=30.19,
         start_date=start_date,
         end_date=end_date,
         hourly=hourly_params,

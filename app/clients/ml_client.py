@@ -41,7 +41,10 @@ class MLClient:
             raise HTTPException(status_code=503, detail="Model not loaded yet")
         try:
             response = predictor.predict(req)
-            return ForecastPayload(**response.model_dump_json())
+            return ForecastPayload(
+                hourly=response.hourly,
+                daily=response.daily,
+            )
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 

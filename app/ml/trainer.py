@@ -3,7 +3,7 @@ import asyncio
 import logging
 import datetime
 from app.ml.registry import ModelRegistry
-from app.ml.models.forecaster_ensemble import ForecasterEnsemble
+from app.ml.models.forecaster_ensemble import ForecasterGate
 from app.db.session import ConnectionParams, get_db_connections
 from app.db.models.city import City
 from app.db.models.weather_daily import WeatherDaily
@@ -46,48 +46,59 @@ class Trainer:
             logger.exception("Retraining failed: %s", e)
             await self._registry.abort_retraining()
 
-    def _train_blocking(self) -> ForecasterEnsemble:
+    def _train_blocking(self) -> ForecasterGate:
         """
         WARNING: Сейчас без настройки параметров.
 
         Sync training block - run in executor.
-        Uses existing ForecasterEnsemble + XGBTuner.
+        Uses existing ForecasterGate + XGBTuner.
         """
-        from app.ml.models.forecaster_ensemble import ForecasterEnsemble
+        from app.ml.models.forecaster_ensemble import ForecasterGate
         from app.ml.models.xgb_forecaster import XGBForecaster
         from app.ml.tuning.xgb.tuner import XGBTuner
 
         # ... загрузить данные из БД, обучить, вернуть новый ансамбль
         # WARNING берем данные из файла, пока их нет в БД
-        # conn = get_db_connections()
-        # with conn.session_scope() as session:
-        #     stmt = select(
-        #         WeatherDaily.date,
-        #         # информация о городе
-        #         City.id.label("city_id"),
-        #         City.name.label("city_name"),
-        #         City.latitude,
-        #         City.longitude,
-        #         # погодные данные
-        #         WeatherDaily.temperature_2m_mean,
-        #         WeatherDaily.temperature_2m_min,
-        #         WeatherDaily.temperature_2m_max,
-        #         WeatherDaily.precipitation_sum,
-        #         WeatherDaily.rain_sum,
-        #         WeatherDaily.snowfall_sum,
-        #         WeatherDaily.precipitation_hours,
-        #         WeatherDaily.wind_speed_10m_max,
-        #         WeatherDaily.relative_humidity_2m_mean,
-        #         WeatherDaily.sunshine_duration,
-        #     ).join(City, WeatherDaily.city_id == City.id)
-        #     df = pd.read_sql(stmt, session.bind)
+        conn = get_db_connections()
+        with conn.session_scope() as session:
+            stmt = select(
+                WeatherDaily.date,
+                # информация о городе
+                City.id.label("city_id"),
+                City.name.label("city_name"),
+                City.latitude,
+                City.longitude,
+                # погодные данные
+                WeatherDaily.temperature_2m_mean,
+                WeatherDaily.temperature_2m_min,
+                WeatherDaily.temperature_2m_max,
+                WeatherDaily.precipitation_sum,
+                WeatherDaily.rain_sum,
+                WeatherDaily.snowfall_sum,
+                WeatherDaily.precipitation_hours,
+                WeatherDaily.pressure_msl_mean,
+                WeatherDaily.relative_humidity_2m_mean,
+                WeatherDaily.wind_speed_10m_max,
+                WeatherDaily.wind_gusts_10m_max,
+                WeatherDaily.shortwave_radiation_sum,
+                WeatherDaily.sunshine_duration,
+                WeatherDaily.uv_index_max,
+                WeatherDaily.daylight_duration,
+            ).join(City, WeatherDaily.city_id == City.id)
+            df = pd.read_sql(
+                stmt,
+                session.bind,
+                parse_dates={"date": "%Y-%m-%d"},
+            )
         print("Training...")
-        df = pd.read_csv(
-            Path(__file__).parent.parent.parent / "tests/fixtures/data_2023_2026.csv",
-            parse_dates=["time"],
-            date_format="%Y-%m-%d",
-        ).rename(columns={"time": "date"})
-        df["city_name"] = "Saint Petersburg"
+        # df = pd.read_csv(
+        #     Path(__file__).parent.parent.parent / "tests/fixtures/data_2023_2026.csv",
+        #     parse_dates=["time"],
+        #     date_format="%Y-%m-%d",
+        # ).rename(columns={"time": "date"})
+        # df["city_name"] = "Saint Petersburg"
+        # df["latitude"] = 59.57
+        # df["longitude"] = 30.19
 
         # Далее без изменений
         city_dfs = {
@@ -95,9 +106,10 @@ class Trainer:
             for city, group in df.groupby("city_name")
         }
 
-        ensemble = ForecasterEnsemble()
-        for city, city_df in city_dfs:
+        ensemble = ForecasterGate()
+        for city, city_df in city_dfs.items():
             for target in DAILY_PARAMS:
+                print(f"Training {target}...")
                 X = city_df[["date", "latitude", "longitude"]]
                 y = city_df[target]
                 lat = city_df.iloc[0]["latitude"]
@@ -116,7 +128,7 @@ class Trainer:
         #     ensemble.register_model(target, model)
         return ensemble
 
-    def _save(self, ensemble: ForecasterEnsemble, version: str) -> None:
+    def _save(self, ensemble: ForecasterGate, version: str) -> None:
         import os, json, joblib
 
         path = self._model_path
