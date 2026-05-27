@@ -55,7 +55,6 @@ const FORECAST_FIELDS = {
     { name: 'temperature_2m_max', label: 'Максимум' },
     { name: 'temperature_2m_min', label: 'Минимум' },
     { name: 'precipitation_sum', label: 'Осадки' },
-    { name: 'weather_code', label: 'Код погоды' },
   ],
   hourly: [
     { name: 'temperature_2m', label: 'Температура' },
@@ -77,7 +76,6 @@ const DAILY_FIELD_NAMES = new Set([
   'precipitation_sum',
   'rain_sum',
   'snowfall_sum',
-  'weather_code',
 ])
 
 const HOURLY_FIELD_NAMES = new Set([
@@ -88,7 +86,6 @@ const HOURLY_FIELD_NAMES = new Set([
   'snowfall',
   'relative_humidity_2m',
   'wind_speed_10m',
-  'weather_code',
 ])
 
 const TEMPERATURE_SERIES = {
@@ -1022,7 +1019,6 @@ function metricLabel(key) {
 }
 
 function weatherIconFor(row, size) {
-  const code = firstNumber(row, ['weather_code', 'weathercode'])
   const precipitation = firstNumber(row, [
     'precipitation',
     'precipitation_sum',
@@ -1036,26 +1032,6 @@ function weatherIconFor(row, size) {
     'temperature_2m',
     'avg_temperature_c',
   ])
-
-  if (isNumeric(code)) {
-    const weatherCode = Number(code)
-
-    if ([71, 73, 75, 77, 85, 86].includes(weatherCode)) {
-      return <Snowflake size={size} />
-    }
-
-    if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(weatherCode)) {
-      return <CloudRain size={size} />
-    }
-
-    if ([45, 48].includes(weatherCode)) {
-      return <Cloud size={size} />
-    }
-
-    if (weatherCode === 0) {
-      return <Sun size={size} />
-    }
-  }
 
   if (isNumeric(row?.snowfall_sum) && Number(row.snowfall_sum) > 0) {
     return <Snowflake size={size} />
