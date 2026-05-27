@@ -1,5 +1,6 @@
 import httpx
 from fastapi import FastAPI, Query, Depends, HTTPException, Request
+import logging
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Any, Annotated, Dict
 from app import db
@@ -17,6 +18,9 @@ from app.schemas.forecast import (
 from app.params import classify_params
 from app.utils.structures import City
 from app.clients.ml_client import MLClient, MLPredictRequest
+from app.core.logging import setup_logging, LoggerAdapter
+from app.schemas.forecast import ErrorResponse, ForecastResponse, HealthResponse
+from app.utils.structures import City, Coordinates
 from app.utils.geolocation import GeoCoder, get_geo_coder
 from app.dependencies import get_ml_client
 from app.ml.registry import ModelRegistry
@@ -26,9 +30,8 @@ from app.ml.routers import predict, health, retrain
 from app.config import settings
 
 setup_logging()
-import logging
-
-logger = logging.getLogger(__name__)
+default_logger = logging.getLogger(__name__)
+logger = LoggerAdapter("MAIN", default_logger)
 
 registry = ModelRegistry()
 trainer = Trainer(registry, model_path=settings.MODEL_PATH)
@@ -153,6 +156,10 @@ async def get_forecast(
             status_code=400,
             detail="Provide start_date and end_date (or the deprecated time parameter).",
         )
+        logger.debug(
+            f"For city: {city}, country: {country_code} get lat: {coords.latitude} and long: {coords.longitude}"
+        )
+        result["coords"] = str(coords)
     if start_date > end_date:
         raise HTTPException(status_code=400, detail="start_date must be ≤ end_date.")
 

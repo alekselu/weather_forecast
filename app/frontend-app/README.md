@@ -1,16 +1,58 @@
-# React + Vite
+# Фронтенд сервиса прогноза погоды
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Веб-интерфейс для сервиса прогноза погоды. Приложение запрашивает `/forecast`, показывает состояние загрузки/ошибки, а структурированный `payload.daily` и `payload.hourly` отображает как панель прогноза: сводные карточки, графики и погодные карточки.
 
-Currently, two official plugins are available:
+## Выбранная концепция
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Основной интерфейс проекта - веб-сайт на React + Vite. CLI остается вспомогательным инструментом для разработчиков и автоматизации, но пользовательский сценарий строится вокруг визуального анализа прогноза: вкладки "по дням" и "по часам", графики температуры и осадков, карточки по дням и часам.
 
-## React Compiler
+Подробное описание решения: [docs/frontend_concept.md](../../docs/frontend_concept.md).
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Стек
 
-## Expanding the ESLint configuration
+- React
+- Vite
+- TanStack Query
+- Recharts
+- lucide-react
+- CSS-переменные для светлой и темной темы
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Локальный запуск
+
+```bash
+npm install
+npm run dev
+```
+
+По умолчанию фронтенд ожидает бэкенд на:
+
+```text
+http://localhost:8000
+```
+
+Адрес можно переопределить:
+
+```bash
+VITE_API_URL=http://localhost:8000 npm run dev
+```
+
+На Windows PowerShell:
+
+```powershell
+$env:VITE_API_URL='http://localhost:8000'
+npm.cmd run dev
+```
+
+## Проверки
+
+```bash
+npm run lint
+npm run build
+```
+
+На Windows, если PowerShell блокирует `npm.ps1`, используйте:
+
+```powershell
+npm.cmd run lint
+npm.cmd run build
+```
