@@ -78,7 +78,13 @@ app.include_router(predict.router)
 app.include_router(health.router)
 app.include_router(retrain.router)
 
-origins = ["http://localhost:3000", "http://localhost:5173"]  # Example: React app
+origins = [
+    "http://localhost",
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://weather-forecast.polytech",
+    "https://weather-forecast.polytech",
+]
 
 app.add_middleware(
     CORSMiddleware,

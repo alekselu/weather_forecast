@@ -1,12 +1,17 @@
 """Асинхронный клиент для обращения к ML-контейнеру."""
 
 import httpx
+import logging
 from datetime import date
 from pydantic import BaseModel
 from fastapi import Request, HTTPException
 
 from app.schemas.forecast import ForecastPayload, PredictRequest
 from app.ml.predictor import Predictor
+from app.core.logging import LoggerAdapter
+
+default_logger = logging.getLogger(__name__)
+logger = LoggerAdapter("MlClient", default_logger)
 
 
 class MLPredictRequest(BaseModel):
@@ -38,7 +43,9 @@ class MLClient:
         print("State: ", vars(request.app.state))
         predictor: Predictor = request.app.state.predictor
         if not request.app.state.registry.is_ready():
-            raise HTTPException(status_code=503, detail="Model not loaded yet")
+            error_msg = "Model not loaded yet"
+            logger.error(error_msg)
+            raise HTTPException(status_code=425, detail=error_msg)
         try:
             response = predictor.predict(req)
             return ForecastPayload(
@@ -46,7 +53,8 @@ class MLClient:
                 daily=response.daily,
             )
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            logger.error(e)
+            raise HTTPException(status_code=400, detail=str(e))
 
     async def health(self) -> dict:
         response = await self._client.get("/health")
