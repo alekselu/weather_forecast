@@ -10,6 +10,7 @@ from app.ml.model_registry import ModelRegistry, get_model_registry
 from app.services.forecast_service import ForecastService
 from app.utils.structures import City, Coordinates
 from app.utils.geolocation import GeoCoder, get_geo_coder
+from app.router.cities import router as cities_router
 
 setup_logging()
 default_logger = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ app.add_middleware(
 )
 
 geocoder = GeoCoder()
-
+app.include_router(cities_router)
 # ── Dependency factories ─────────────────────────────────────────────────────
 
 

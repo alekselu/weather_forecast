@@ -25,15 +25,18 @@ class ForecastRequest(BaseModel):
 
 # ── Response schemas ─────────────────────────────────────────────────────────
 
+class ForecastPayload(BaseModel):
+    hourly: dict[str, list[Any]] = {}
+    daily: dict[str, list[Any]] = {}
 
 class ForecastResponse(BaseModel):
-    time: date
+    start_date: date
+    end_date: date
     city: str
     country_code: str = "ru"
     params: list[str]
     coords: str
-    payload: dict[str, Any]
-
+    payload: ForecastPayload
 
 class HealthResponse(BaseModel):
     status: str
