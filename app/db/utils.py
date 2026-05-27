@@ -1,6 +1,7 @@
 import logging
 from dataclasses import dataclass
-from sqlalchemy import inspect
+from datetime import date
+from sqlalchemy import inspect, func
 from typing import Dict, Any
 from app.db.session import ConnectionParams, get_db_connections
 from app.utils.structures import TimePeriod, Coordinates, City, Place
@@ -110,6 +111,16 @@ class ApiDbProxy:
                     )
                 )
             return cities
+
+    def get_min_date_across_cities(self) -> date | None:
+        """
+        Возвращает минимальную дату в таблице weather_daily по всем городам.
+        Используется для выравнивания исторического диапазона при добавлении нового города.
+        Возвращает None, если данных ещё нет.
+        """
+        with self.connection.session_scope() as session:
+            result = session.query(func.min(WeatherDaily.date)).scalar()
+            return result
 
     @staticmethod
     def _convert_request_params_to_db_format(

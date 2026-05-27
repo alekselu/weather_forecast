@@ -28,6 +28,7 @@ from app.ml.trainer import Trainer
 from app.ml.predictor import Predictor
 from app.ml.routers import predict, health, retrain
 from app.config import settings
+from app.router.cities import router as cities_router
 
 setup_logging()
 default_logger = logging.getLogger(__name__)
@@ -95,7 +96,7 @@ app.add_middleware(
 )
 
 geocoder = GeoCoder()
-
+app.include_router(cities_router)
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
 

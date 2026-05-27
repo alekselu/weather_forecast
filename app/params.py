@@ -1,4 +1,5 @@
 """Dictionary of Open-Meteo params and a hourly/daily classifier."""
+
 from __future__ import annotations
 
 HOURLY_PARAMS: frozenset[str] = frozenset(
