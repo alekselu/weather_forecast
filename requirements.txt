@@ -24,7 +24,7 @@ scikit-learn
 xgboost
 optuna
 statsmodels
-
+python-dateutil
 
 
 black
