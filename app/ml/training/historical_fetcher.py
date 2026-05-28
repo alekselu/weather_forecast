@@ -12,11 +12,7 @@ from app.db.models.weather_daily import WeatherDaily
 from app.db.models.weather_hourly import WeatherHourly
 from app.db.models.city import City as CityModel
 
-from datetime import datetime
 from sqlalchemy.orm import Session
-from sqlalchemy.dialects.postgresql import (
-    insert,
-)  # или sqlite, в зависимости от вашей БД
 
 from app.router.messages.messages import (
     PlacedResponseData,
@@ -48,7 +44,7 @@ def _store_daily(session: Session, city_id: int, placed: PlacedResponseData) -> 
         if not isinstance(row.data_params, DailyDataParams):
             continue
 
-        date = datetime.strptime(row.params.time, "%Y-%m-%d").date()
+        date = datetime.datetime.strptime(row.params.time, "%Y-%m-%d").date()
         values = row.data_params.to_dict()
 
         existing = (
@@ -66,7 +62,7 @@ def _store_hourly(session: Session, city_id: int, placed: PlacedResponseData) ->
         if not isinstance(row.data_params, HourlyDataParams):
             continue
 
-        dt = datetime.strptime(row.params.time, "%Y-%m-%dT%H:%M")
+        dt = datetime.datetime.strptime(row.params.time, "%Y-%m-%dT%H:%M")
         values = row.data_params.to_dict()
 
         existing = (
