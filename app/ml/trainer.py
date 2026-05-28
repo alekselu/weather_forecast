@@ -1,4 +1,5 @@
 """Background retraining + atomic model swap."""
+
 import asyncio
 import logging
 import datetime
@@ -148,15 +149,48 @@ class Trainer:
     ) -> dict[str, SARIMAXForecaster]:
         """
         Обучает модели только для одного города.
-        Читает данные из БД (уже записаны HistoricalDataFetcher).
-        Возвращает {target: model} — без изменения self._registry,
-        чтобы регистрацию делал вызывающий код атомарно.
+        city_key: строка "latitude,longitude"
+        city_name: название города (используется только для читаемости)
         """
+
+        lat, lon = map(float, city_key.split(","))
         conn = get_db_connections()
+
         with conn.session_scope() as session:
-            # тот же SELECT, что и в _train_blocking, но с фильтром по city_key
-            stmt = select(...).where(City.latitude == lat, City.longitude == lon)
-            df = pd.read_sql(stmt, session.bind, parse_dates={"date": "%Y-%m-%d"})
+            stmt = (
+                select(
+                    WeatherDaily.date,
+                    City.id.label("city_id"),
+                    City.name.label("city_name"),
+                    City.latitude,
+                    City.longitude,
+                    WeatherDaily.temperature_2m_mean,
+                    WeatherDaily.temperature_2m_min,
+                    WeatherDaily.temperature_2m_max,
+                    WeatherDaily.precipitation_sum,
+                    WeatherDaily.rain_sum,
+                    WeatherDaily.snowfall_sum,
+                    WeatherDaily.precipitation_hours,
+                    WeatherDaily.pressure_msl_mean,
+                    WeatherDaily.relative_humidity_2m_mean,
+                    WeatherDaily.wind_speed_10m_max,
+                    WeatherDaily.wind_gusts_10m_max,
+                    WeatherDaily.shortwave_radiation_sum,
+                    WeatherDaily.sunshine_duration,
+                    WeatherDaily.uv_index_max,
+                    WeatherDaily.daylight_duration,
+                )
+                .join(City, WeatherDaily.city_id == City.id)
+                .where((City.latitude == lat) & (City.longitude == lon))
+            )
+            df = pd.read_sql(
+                stmt,
+                session.bind,
+                parse_dates={"date": "%Y-%m-%d"},
+            )
+
+        if df.empty:
+            raise ValueError(f"No data found for city_key={city_key}")
 
         models: dict[str, SARIMAXForecaster] = {}
         for target in DAILY_PARAMS:
@@ -165,6 +199,7 @@ class Trainer:
             model = SARIMAXForecaster(order=(2, 1, 0))
             model.fit(X, y)
             models[target] = model
+
         return models
 
     def _save(self, ensemble: ForecasterGate, version: str) -> None:
