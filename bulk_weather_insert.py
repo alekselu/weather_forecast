@@ -1,6 +1,7 @@
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from app.db.models.weather_daily import WeatherDaily
+from app.db.models.weather_hourly import WeatherHourly
 from app.db.models.city import City
 from dotenv import load_dotenv
 import os
@@ -36,7 +37,7 @@ if args.rename_to == "date":
     rename_from = "time"
     datetime_format = "%Y-%m-%d"
 elif args.rename_to == "hour":
-    rename_from = "daily_data"
+    rename_from = "time"
     datetime_format = "%Y-%m-%dT%H:%M"
 else:
     raise ValueError("rename_to must be 'date' or 'hour'")
@@ -78,32 +79,55 @@ with Session(engine) as session:
 
 records = []
 for _, row in df.iterrows():
-    records.append(
-        {
-            "city_id": city_map[row["city_name"]],
-            "date": row["date"],
-            "temperature_2m_mean": row["temperature_2m_mean"],
-            "temperature_2m_min": row["temperature_2m_min"],
-            "temperature_2m_max": row["temperature_2m_max"],
-            "apparent_temperature_mean": row["apparent_temperature_mean"],
-            "apparent_temperature_min": row["apparent_temperature_min"],
-            "apparent_temperature_max": row["apparent_temperature_max"],
-            "precipitation_sum": row["precipitation_sum"],
-            "rain_sum": row["rain_sum"],
-            "snowfall_sum": row["snowfall_sum"],
-            "precipitation_hours": row["precipitation_hours"],
-            "pressure_msl_mean": row["pressure_msl_mean"],
-            "relative_humidity_2m_mean": row["relative_humidity_2m_mean"],
-            "wind_speed_10m_max": row["wind_speed_10m_max"],
-            "wind_gusts_10m_max": row["wind_gusts_10m_max"],
-            "shortwave_radiation_sum": row["shortwave_radiation_sum"],
-            "sunshine_duration": row["sunshine_duration"],
-            "uv_index_max": row["uv_index_max"],
-            "daylight_duration": row["daylight_duration"],
-            "weather_code": row["weather_code"],
-        }
-    )
+    if args.rename_to == "date":
+        records.append(
+            {
+                "city_id": city_map[row["city_name"]],
+                "date": row["date"],
+                "temperature_2m_mean": row["temperature_2m_mean"],
+                "temperature_2m_min": row["temperature_2m_min"],
+                "temperature_2m_max": row["temperature_2m_max"],
+                "apparent_temperature_mean": row["apparent_temperature_mean"],
+                "apparent_temperature_min": row["apparent_temperature_min"],
+                "apparent_temperature_max": row["apparent_temperature_max"],
+                "precipitation_sum": row["precipitation_sum"],
+                "rain_sum": row["rain_sum"],
+                "snowfall_sum": row["snowfall_sum"],
+                "precipitation_hours": row["precipitation_hours"],
+                "pressure_msl_mean": row["pressure_msl_mean"],
+                "relative_humidity_2m_mean": row["relative_humidity_2m_mean"],
+                "wind_speed_10m_max": row["wind_speed_10m_max"],
+                "wind_gusts_10m_max": row["wind_gusts_10m_max"],
+                "shortwave_radiation_sum": row["shortwave_radiation_sum"],
+                "sunshine_duration": row["sunshine_duration"],
+                "uv_index_max": row["uv_index_max"],
+                "daylight_duration": row["daylight_duration"],
+                "weather_code": row["weather_code"],
+            }
+        )
+    else:
+        records.append(
+            {
+                "city_id": city_map[row["city_name"]],
+                "datetime": row["hour"],
+                "temperature_2m": row["temperature_2m"],
+                "apparent_temperature": row["apparent_temperature"],
+                "precipitation": row["precipitation"],
+                "rain": row["rain"],
+                "snowfall": row["snowfall"],
+                "pressure_msl": row["pressure_msl"],
+                "relative_humidity_2m": row["relative_humidity_2m"],
+                "wind_speed_10m": row["wind_speed_10m"],
+                "wind_gusts_10m": row["wind_gusts_10m"],
+                "shortwave_radiation": row["shortwave_radiation"],
+                "visibility": row["visibility"],
+                "uv_index": row["uv_index"],
+            }
+        )
 
 with Session(engine) as session:
-    session.bulk_insert_mappings(WeatherDaily, records)
+    if args.rename_to == "date":
+        session.bulk_insert_mappings(WeatherDaily, records)
+    else:
+        session.bulk_insert_mappings(WeatherHourly, records)
     session.commit()
