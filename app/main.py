@@ -31,6 +31,7 @@ from app.config import settings
 from app.ml.training.city_trainer import CityTrainer
 from app.ml.training.historical_fetcher import HistoricalDataFetcher
 from app.ml.training.training_registry import TrainingRegistry, TrainingStatus
+from app.router.cities import router as cities_router
 
 setup_logging()
 default_logger = logging.getLogger(__name__)
@@ -87,7 +88,13 @@ app.include_router(predict.router)
 app.include_router(health.router)
 app.include_router(retrain.router)
 
-origins = ["http://localhost:3000", "http://localhost:5173"]  # Example: React app
+origins = [
+    "http://localhost",
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://weather-forecast.polytech",
+    "https://weather-forecast.polytech",
+]
 
 app.add_middleware(
     CORSMiddleware,
@@ -98,7 +105,7 @@ app.add_middleware(
 )
 
 geocoder = GeoCoder()
-
+app.include_router(cities_router)
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
