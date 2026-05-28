@@ -198,34 +198,34 @@ async def get_forecast(
     city_trainer: CityTrainer = req.app.state.city_trainer
 
     # ── Проверка наличия модели ───────────────────────────────────────
-    model_ready = req.app.state.registry.has_city(city_key)  # новый метод ModelRegistry
+    # model_ready = req.app.state.registry.has_city(city_key)  # новый метод ModelRegistry
 
-    if not model_ready:
-        current_status = training_reg.status(city_key)
+    # if not model_ready:
+    #     current_status = training_reg.status(city_key)
 
-        if current_status in (TrainingStatus.PENDING, TrainingStatus.RUNNING):
-            raise HTTPException(
-                status_code=503,
-                detail=f"Model for '{city}' is currently training. Retry later.",
-            )
+    #     if current_status in (TrainingStatus.PENDING, TrainingStatus.RUNNING):
+    #         raise HTTPException(
+    #             status_code=503,
+    #             detail=f"Model for '{city}' is currently training. Retry later.",
+    #         )
 
-        # Первый запрос для города — запускаем фоновый job
-        reserved = await training_reg.try_start(city_key)
-        if reserved:
-            asyncio.create_task(city_trainer.train_city(city_key, city, coords))
+    #     # Первый запрос для города — запускаем фоновый job
+    #     reserved = await training_reg.try_start(city_key)
+    #     if reserved:
+    #         asyncio.create_task(city_trainer.train_city(city_key, city, coords))
 
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"No model found for '{city}'. "
-                "Training has been started. Retry in a few minutes."
-            ),
-        )
+    #     raise HTTPException(
+    #         status_code=400,
+    #         detail=(
+    #             f"No model found for '{city}'. "
+    #             "Training has been started. Retry in a few minutes."
+    #         ),
+    #     )
 
     # ── 4. ML container query ───────────────────────────────────────────
     predict_request = PredictRequest(
-        latitude=coords.latitude,
-        longitude=coords.longitude,
+        latitude=round(coords.latitude, 1),
+        longitude=round(coords.longitude, 1),
         # latitude=59.57,
         # longitude=30.19,
         start_date=start_date,
@@ -234,7 +234,7 @@ async def get_forecast(
         daily=daily_params,
     )
     try:
-        # payload: ForecastPayload = await ml_client.predict(ml_request)
+        # payload: ForecastPayload = await ml_client.predict(ml_request) as
         payload: ForecastPayload = ml_client.sync_predict(predict_request, req)
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 503:
