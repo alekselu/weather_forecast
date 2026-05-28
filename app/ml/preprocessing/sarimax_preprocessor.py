@@ -23,6 +23,6 @@ class SARIMAXPreprocessor(DatasetPreprocessor):
                 "date",
             ]
         )
-        if y is not None:
-            y = pd.to_numeric(y, errors="coerce").astype(float)
+        # if y is not None:
+        #     y = pd.to_numeric(y, errors="coerce").astype(float)
         return X, y
