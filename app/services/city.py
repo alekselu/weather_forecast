@@ -12,13 +12,14 @@ from app.router.messages.messages import (
 from app.router.router import AsyncRouter
 from app.utils.geolocation import GeoCoder
 from app.utils.structures import City, Coordinates, Place, TimePeriod
+from dateutil.relativedelta import relativedelta
 
 default_logger = logging.getLogger(__name__)
 logger = LoggerAdapter("CityService", default_logger)
 
 # Сколько дней истории загружать для нового города,
 # если в БД ещё нет ни одного города с данными
-NEW_CITY_HISTORY_DAYS = 30
+NEW_CITY_HISTORY_YEARS = 3
 
 
 class CityService:
@@ -86,15 +87,17 @@ class CityService:
         - Берём минимальную дату среди уже загруженных данных всех городов,
           чтобы новый город имел такой же исторический охват.
         - Если данных ещё нет ни у одного города — загружаем последние
-          NEW_CITY_HISTORY_DAYS дней.
+          NEW_CITY_HISTORY_YEARS лет.
         """
         yesterday = datetime.today().date() - timedelta(days=1)
 
         min_start = self._db.get_min_date_across_cities()
         if min_start is None:
-            start = datetime.today().date() - timedelta(days=NEW_CITY_HISTORY_DAYS)
+            start = datetime.today().date() - relativedelta(
+                years=NEW_CITY_HISTORY_YEARS
+            )
             logger.info(
-                f"No existing weather data — loading last {NEW_CITY_HISTORY_DAYS} days "
+                f"No existing weather data — loading last {NEW_CITY_HISTORY_YEARS} years "
                 f"({start} … {yesterday})"
             )
         else:
@@ -120,4 +123,3 @@ class CityService:
         except Exception as e:
             logger.error(f"Failed to ingest data for '{place.city.name}': {e}")
             raise
-

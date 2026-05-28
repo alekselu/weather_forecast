@@ -17,6 +17,42 @@ from app.ml.models.forecaster_ensemble import ForecasterGate
 
 logger = logging.getLogger(__name__)
 
+ALL_DAILY_PARAMS = [
+    "temperature_2m_mean",
+    "temperature_2m_min",
+    "temperature_2m_max",
+    "apparent_temperature_mean",
+    "apparent_temperature_min",
+    "apparent_temperature_max",
+    "precipitation_sum",
+    "rain_sum",
+    "snowfall_sum",
+    "precipitation_hours",
+    "pressure_msl_mean",
+    "relative_humidity_2m_mean",
+    "wind_speed_10m_max",
+    "wind_gusts_10m_max",
+    "shortwave_radiation_sum",
+    "sunshine_duration",
+    "uv_index_max",
+    "daylight_duration",
+    "weather_code",
+]
+ALL_HOURLY_PARAMS = [
+    "temperature_2m",
+    "apparent_temperature",
+    "precipitation",
+    "rain",
+    "snowfall",
+    "pressure_msl",
+    "relative_humidity_2m",
+    "wind_speed_10m",
+    "wind_gusts_10m",
+    "shortwave_radiation",
+    "visibility",
+    "uv_index",
+]
+
 
 class ModelRegistry:
     def __init__(self) -> None:
@@ -41,6 +77,15 @@ class ModelRegistry:
 
     def is_ready(self) -> bool:
         return self._active is not None
+
+    def has_city(self, city_key: str) -> bool:
+        """
+        Возвращает True, если для данного city_key зарегистрирована
+        хотя бы одна модель (для любого target).
+        """
+        return any(
+            self._active.has_model(target, city_key) for target in ALL_DAILY_PARAMS
+        )
 
     # ── Init at start ────────────────────────────────────────────
     async def load_from_disk(self, path: str) -> None:

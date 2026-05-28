@@ -17,6 +17,13 @@ class ForecasterGate:
             self.models[target][city] = model
             self.is_global[target] = False
 
+    def has_model(self, target: str, city: str) -> bool:
+        if self.is_global.get(target):
+            model = self.models[target]["global"]
+        else:
+            model = self.models[target].get(city)
+        return model is not None
+
     def predict(
         self,
         city: str,
