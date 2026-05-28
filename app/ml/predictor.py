@@ -140,7 +140,7 @@ class Predictor:
                     WeatherHourly.wind_gusts_10m,
                     WeatherHourly.shortwave_radiation,
                 )
-                .join(City, WeatherDaily.city_id == City.id)
+                .join(City, WeatherHourly.city_id == City.id)
                 .where(
                     (func.abs(City.latitude - lat) < 0.5)
                     & (func.abs(City.longitude - lon) < 0.5)
