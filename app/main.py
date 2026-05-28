@@ -32,6 +32,7 @@ from app.ml.training.city_trainer import CityTrainer
 from app.ml.training.historical_fetcher import HistoricalDataFetcher
 from app.ml.training.training_registry import TrainingRegistry, TrainingStatus
 from app.router.cities import router as cities_router
+import asyncio
 
 setup_logging()
 default_logger = logging.getLogger(__name__)
