@@ -189,7 +189,7 @@ class Trainer:
                 lat = city_df.iloc[0]["latitude"]
                 lon = city_df.iloc[0]["longitude"]
                 city_coords = f"{lat},{lon}"
-                X = city_df[["date", "latitude", "longitude"]]
+                X = city_df[["datetime", "latitude", "longitude"]]
                 y = city_df[target]
                 if TRUE_TRAIN:
                     tuner = SARIMAXTuner(target=target, city=city_coords)

@@ -21,7 +21,9 @@ class SARIMAXPreprocessor(DatasetPreprocessor):
         X = X.drop(
             columns=[
                 "date",
-            ]
+                "datetime",
+            ],
+            errors="ignore",
         )
         # if y is not None:
         #     y = pd.to_numeric(y, errors="coerce").astype(float)
