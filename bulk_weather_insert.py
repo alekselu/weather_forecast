@@ -5,6 +5,8 @@ from app.db.models.city import City
 from dotenv import load_dotenv
 import os
 import pandas as pd
+import argparse
+import sys
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
@@ -14,14 +16,47 @@ if DB_URL is None:
     raise ValueError("DATABASE_URL is not set")
 engine = create_engine(DB_URL)
 
-df = pd.read_csv(
-    "./data_2023_2026_full.csv",
-    parse_dates=["time"],
-    date_format="%Y-%m-%d",
-).rename(columns={"time": "date"})
-df["latitude"] = 59.57
-df["longitude"] = 30.19
-df["city_name"] = "Saint Petersburg"
+parser = argparse.ArgumentParser(
+    description="Add location columns to CSV and rename/parse datetime column"
+)
+parser.add_argument("input", help="Input CSV file path")
+parser.add_argument("latitude", type=float, help="Latitude value to add as a column")
+parser.add_argument("longitude", type=float, help="Longitude value to add as a column")
+parser.add_argument("city", help="City name to add as a column")
+parser.add_argument(
+    "--rename-to",
+    default="date",
+    choices=["date", "hour"],
+    help="Target column name: 'date' or 'hour' (determines source column and datetime format)",
+)
+
+args = parser.parse_args()
+
+if args.rename_to == "date":
+    rename_from = "time"
+    datetime_format = "%Y-%m-%d"
+elif args.rename_to == "hour":
+    rename_from = "daily_data"
+    datetime_format = "%Y-%m-%dT%H:%M"
+else:
+    raise ValueError("rename_to must be 'date' or 'hour'")
+
+df = pd.read_csv(args.input)
+
+if rename_from not in df.columns:
+    print(
+        f"Warning: column '{rename_from}' not found. Skipping rename and datetime parsing."
+    )
+    sys.exit()
+else:
+    df[rename_from] = pd.to_datetime(df[rename_from], format=datetime_format)
+    df = df.rename(columns={rename_from: args.rename_to})
+
+df["latitude"] = args.latitude
+df["longitude"] = args.longitude
+df["city_name"] = args.city
+
+print(df.head())
 
 with Session(engine) as session:
     unique_cities = df[["city_name", "latitude", "longitude"]].drop_duplicates()
