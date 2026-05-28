@@ -183,9 +183,13 @@ class Trainer:
                 )
                 .join(City, WeatherDaily.city_id == City.id)
                 .where(
-                    (func.round(City.latitude, 2) == round(lat, 2))
-                    & (func.round(City.longitude, 2) == round(lon, 2))
+                    (func.abs(City.latitude - lat) < 0.5)
+                    & (func.abs(City.longitude - lon) < 0.5)
                 )
+                #                 .where(
+                #     (cast(City.latitude, Numeric(10,2)) == round(lat, 2)) &
+                #     (cast(City.longitude, Numeric(10,2)) == round(lon, 2))
+                # )
             )
             df = pd.read_sql(
                 stmt,
