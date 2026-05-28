@@ -198,8 +198,11 @@ class Trainer:
             )
 
         if df.empty:
-            raise ValueError(f"No data found for city_key={city_key}")
+            error_msg = f"No data found for city_key={city_key}"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
 
+        logger.info(f"Data was founded for city with lat: {lat} and lon: {lon}")
         models: dict[str, SARIMAXForecaster] = {}
         for target in DAILY_PARAMS:
             X = df[["date", "latitude", "longitude"]]
