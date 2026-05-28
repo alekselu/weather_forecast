@@ -335,6 +335,7 @@ input:focus-visible {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-muted);
+  min-width: 0;
 }
 
 .metric-icon,
@@ -358,6 +359,15 @@ input:focus-visible {
   color: var(--text-strong);
   font-size: 22px;
   line-height: 1.15;
+  overflow-wrap: break-word;
+  word-break: break-all;
+  min-width: 0;
+}
+
+.metric-card p {
+  overflow-wrap: break-word;
+  word-break: break-word;
+  min-width: 0;
 }
 
 .tabs {
@@ -642,3 +652,4 @@ input:focus-visible {
     text-align: left;
   }
 }
+
