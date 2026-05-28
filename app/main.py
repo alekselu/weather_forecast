@@ -234,7 +234,7 @@ async def get_forecast(
         daily=daily_params,
     )
     try:
-        # payload: ForecastPayload = await ml_client.predict(ml_request)
+        # payload: ForecastPayload = await ml_client.predict(ml_request) as
         payload: ForecastPayload = ml_client.sync_predict(predict_request, req)
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 503:
