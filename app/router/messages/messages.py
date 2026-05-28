@@ -82,25 +82,25 @@ class DataParams(ABC):
 
 @dataclass
 class DailyDataParams(DataParams):
-    temperature_2m_mean
-    temperature_2m_min
-    temperature_2m_max
-    apparent_temperature_mean
-    apparent_temperature_min
-    apparent_temperature_max
-    precipitation_sum
-    rain_sum
-    snowfall_sum
-    precipitation_hours
-    pressure_msl_mean,
-    relative_humidity_2m_mean
-    wind_speed_10m_max
-    wind_gusts_10m_max
-    shortwave_radiation_sum
-    sunshine_duration
-    uv_index_max
-    daylight_duration
-    weather_code
+    temperature_2m_mean: Any
+    temperature_2m_min: Any
+    temperature_2m_max: Any
+    apparent_temperature_mean: Any
+    apparent_temperature_min: Any
+    apparent_temperature_max: Any
+    precipitation_sum: Any
+    rain_sum: Any
+    snowfall_sum: Any
+    precipitation_hours: Any
+    pressure_msl_mean: Any
+    relative_humidity_2m_mean: Any
+    wind_speed_10m_max: Any
+    wind_gusts_10m_max: Any
+    shortwave_radiation_sum: Any
+    sunshine_duration: Any
+    uv_index_max: Any
+    daylight_duration: Any
+    weather_code: Any
 
     @classmethod
     def time_period(cls) -> TimePeriod:
@@ -110,18 +110,18 @@ class DailyDataParams(DataParams):
 # Maybe will be used later
 @dataclass
 class HourlyDataParams(DataParams):
-    temperature_2m
-    apparent_temperature
-    precipitation
-    rain
-    snowfall
-    pressure_msl
-    relative_humidity_2m
-    wind_speed_10m
-    wind_gusts_10m
-    shortwave_radiation
-    visibility
-    uv_index
+    temperature_2m: Any
+    apparent_temperature: Any
+    precipitation: Any
+    rain: Any
+    snowfall: Any
+    pressure_msl: Any
+    relative_humidity_2m: Any
+    wind_speed_10m: Any
+    wind_gusts_10m: Any
+    shortwave_radiation: Any
+    visibility: Any
+    uv_index: Any
 
     @classmethod
     def time_period(cls) -> TimePeriod:
