@@ -36,7 +36,7 @@ if args.rename_to == "date":
     rename_from = "time"
     datetime_format = "%Y-%m-%d"
 elif args.rename_to == "hour":
-    rename_from = "daily_data"
+    rename_from = "time"
     datetime_format = "%Y-%m-%dT%H:%M"
 else:
     raise ValueError("rename_to must be 'date' or 'hour'")
