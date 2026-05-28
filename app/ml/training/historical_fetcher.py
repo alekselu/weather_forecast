@@ -1,5 +1,6 @@
 # app/ml/training/historical_fetcher.py
 import datetime
+import logging
 from app.router.messages.messages import (
     Request as MLRequest,
     RequiredRequestParams,
@@ -20,6 +21,7 @@ from app.router.messages.messages import (
     HourlyDataParams,
 )
 from app.utils.structures import Coordinates, TimePeriod
+from app.core.logging import LoggerAdapter
 
 
 def _upsert_city(session: Session, city_name: str, coords: Coordinates) -> CityModel:
@@ -111,6 +113,9 @@ ALL_HOURLY_PARAMS = [
     "uv_index",
 ]
 
+default_logger = logging.getLogger(__name__)
+logger = LoggerAdapter("MAIN", default_logger)
+
 
 class HistoricalDataFetcher:
     def __init__(self) -> None:
@@ -131,6 +136,10 @@ class HistoricalDataFetcher:
         conn = get_db_connections()
         with conn.session_scope() as session:
             city_row = _upsert_city(session, city_name, coords)
+            if city_row is None or city_row.id is None:
+                error_msg = f"Failed to upsert city '{city_name}' at {coords}"
+                logger.error(error_msg)
+                raise ValueError(error_msg)
             _store_daily(session, city_row.id, placed)
             _store_hourly(session, city_row.id, placed)
             session.commit()

@@ -11,6 +11,7 @@ from app.db.models.weather_daily import WeatherDaily
 from app.ml.models.sarimax_forecaster import SARIMAXForecaster
 from app.ml.models.xgb_forecaster import XGBForecaster
 from sqlalchemy import select
+from sqlalchemy import func
 from app.params import DAILY_PARAMS
 import pandas as pd
 from pathlib import Path
@@ -181,7 +182,10 @@ class Trainer:
                     WeatherDaily.daylight_duration,
                 )
                 .join(City, WeatherDaily.city_id == City.id)
-                .where((City.latitude == lat) & (City.longitude == lon))
+                .where(
+                    (func.round(City.latitude, 2) == round(lat, 2))
+                    & (func.round(City.longitude, 2) == round(lon, 2))
+                )
             )
             df = pd.read_sql(
                 stmt,
