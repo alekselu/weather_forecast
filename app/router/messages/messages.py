@@ -19,7 +19,7 @@ class RequiredRequestParams(ISimpleParams):
     coords: Coordinates = field(init=False)
 
     def __init__(
-        self,  # No overloading in Python(
+        self,
         coords: Optional[Coordinates] = None,
         latitude: Optional[float] = None,
         longitude: Optional[float] = None,
@@ -91,10 +91,18 @@ class DailyDataParams(DataParams):
         return TimePeriod.DAILY
 
 
-# Maybe will be used later
 @dataclass
 class HourlyDataParams(DataParams):
     temperature_2m: float
+    apparent_temperature: float
+    precipitation: float
+    rain: float
+    snowfall: float
+    pressure_msl: float
+    relative_humidity_2m: float
+    wind_speed_10m: float
+    wind_gusts_10m: float
+    shortwave_radiation: float
 
     @classmethod
     def time_period(cls) -> TimePeriod:
@@ -131,13 +139,6 @@ class Request:
         return result
 
     def requested_params(self) -> Dict[TimePeriod, tuple[str, ...]]:
-        """
-        Returns:
-          {
-            "daily": ("temperature_2m_mean", "temperature_2m_min", ...),
-            "hourly": ("temperature_2m",)
-          }
-        """
         result: Dict[TimePeriod, tuple[str, ...]] = {}
         for period in self.time_periods:
             data_cls: type[DataParams] = _data_params_class(period)
@@ -180,3 +181,4 @@ class ResponseData:
 class PlacedResponseData:
     coords: Coordinates
     data: ResponseData
+

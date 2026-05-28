@@ -1,7 +1,7 @@
 import logging
 from dataclasses import dataclass
 from datetime import date
-from sqlalchemy import inspect, func
+from sqlalchemy import inspect, func, select, DateTime
 from typing import Dict, Any
 from app.db.session import ConnectionParams, get_db_connections
 from app.utils.structures import TimePeriod, Coordinates, City, Place
@@ -13,15 +13,17 @@ from app.router.messages.messages import (
 )
 from app.db.models.city import City as CityTable
 from app.db.models.weather_daily import WeatherDaily
-from datetime import date
+from app.db.models.weather_hourly import WeatherHourly
 from pathlib import Path
 import pandas as pd
 
 default_logger = logging.getLogger(__name__)
-
 logger = LoggerAdapter("ApiDbProxy", default_logger)
 
 TableType = Any
+
+INTERNAL_DB_FIELDS_DAILY = {"id", "city_id", "date"}
+INTERNAL_DB_FIELDS_HOURLY = {"id", "city_id", "datetime"}
 
 
 @dataclass(frozen=True)
@@ -42,18 +44,16 @@ class ApiDbProxy:
             case TimePeriod.DAILY:
                 return WeatherDaily
             case TimePeriod.HOURLY:
-                raise ValueError("Hourly table is not supported now")
+                return WeatherHourly
             case _:
                 raise ValueError("Unknown time period")
 
     def get_column_names(self, table_name: str) -> list[str]:
         insp = inspect(self.connection.engine)
-
         if not insp.has_table(table_name):
             msg = f"Table '{table_name}' does not exist in the database."
             logger.error(msg)
             raise ValueError(msg)
-
         columns = insp.get_columns(table_name)
         return [col["name"] for col in columns]
 
@@ -79,17 +79,13 @@ class ApiDbProxy:
     def check_city_existence(self, city: City) -> CityDbData:
         with self.connection.get_session() as session:
             cities = session.query(CityTable).filter_by(name=city.name).all()
-
             if len(cities) == 0:
                 raise ValueError(f"No city found with name '{city.name}'")
-
             if len(cities) > 1:
                 raise ValueError(
                     f"Multiple cities ({len(cities)}) found with name '{city.name}'"
                 )
-
             db_city = cities[0]
-
             return CityDbData(
                 id=int(db_city.id),
                 name=str(db_city.name),
@@ -115,7 +111,6 @@ class ApiDbProxy:
     def get_min_date_across_cities(self) -> date | None:
         """
         Возвращает минимальную дату в таблице weather_daily по всем городам.
-        Используется для выравнивания исторического диапазона при добавлении нового города.
         Возвращает None, если данных ещё нет.
         """
         with self.connection.session_scope() as session:
@@ -125,9 +120,14 @@ class ApiDbProxy:
     @staticmethod
     def _convert_request_params_to_db_format(
         params: ResponseSpecificParams,
+        time_period: TimePeriod,
     ) -> Dict[str, Any]:
         data = params.to_dict()
-        data["date"] = data.pop("time")
+        if time_period == TimePeriod.DAILY:
+            data["date"] = data.pop("time")
+        else:
+            # hourly: "time" из Open-Meteo приходит как "2024-01-01T00:00"
+            data["datetime"] = data.pop("time")
         return data
 
     def insert_into_table(self, city: City, response: PlacedResponseData):
@@ -144,22 +144,17 @@ class ApiDbProxy:
 
         with self.connection.get_session() as session:
             weather_list: list[TableType] = []
-
             for data in response.data.data:
-                table: TableType = self._from_time_period_to_table_type(
-                    data.data_params.time_period()
-                )
-
+                period = data.data_params.time_period()
+                table: TableType = self._from_time_period_to_table_type(period)
                 weather = table(
                     city_id=db_city.id,
-                    **self._convert_request_params_to_db_format(data.params),
+                    **self._convert_request_params_to_db_format(data.params, period),
                     **data.data_params.to_dict(),
                 )
-
                 weather_list.append(weather)
 
             session.add_all(weather_list)
-
             try:
                 session.commit()
                 logger.info(
@@ -178,13 +173,12 @@ def load_weather_history(
     before: date,
 ) -> pd.DataFrame:
     """
-    WARNING: Заглушка.
-    Загружает историю погоды из CSV-файла вместо БД.
+    Загружает историю погоды из БД для заданного города и параметра.
 
     Параметры:
-        session: mock SQLAlchemy Session (используется только для совместимости с тестами)
-        city: название города
-        target: название погодного параметра
+        session: SQLAlchemy Session
+        city: название города (должно совпадать с City.name в БД)
+        target: название погодного параметра (колонка в WeatherDaily)
         before: вернуть данные строго раньше этой даты
 
     Возвращает:
@@ -192,39 +186,19 @@ def load_weather_history(
             - date
             - value
     """
-
-    # Для прохождения теста:
-    # session.execute должен быть вызван ровно 1 раз
-    session.execute("SELECT mocked_query")
-
-    csv_path = (
-        Path(__file__).resolve().parents[2]
-        / "tests"
-        / "fixtures"
-        / "data_2023_2026.csv"
+    stmt = (
+        select(WeatherDaily.date, getattr(WeatherDaily, target).label("value"))
+        .join(CityTable, WeatherDaily.city_id == CityTable.id)
+        .where(CityTable.name == city, WeatherDaily.date < before)
+        .order_by(WeatherDaily.date)
     )
 
-    df = pd.read_csv(csv_path)
-    df["city"] = city
+    result = session.execute(stmt)
+    rows = result.fetchall()
 
-    # Проверяем обязательные колонки
-    required_columns = {"date", "city", target}
-    missing = required_columns - set(df.columns)
-
-    if missing:
-        raise ValueError(f"Missing columns in CSV: {missing}")
-
-    # Преобразуем дату
+    df = pd.DataFrame(rows, columns=["date", "value"])
     df["date"] = pd.to_datetime(df["date"]).dt.date
-
-    # Фильтрация
-    df = df[(df["city"] == city) & (df["date"] < before)][["date", target]]
-
-    # Переименовываем target -> value
-    df = df.rename(columns={target: "value"})
-
-    # Сортировка по дате
     df = df.sort_values("date").reset_index(drop=True)
 
-    # commit вызывать нельзя (по тестам)
     return df
+

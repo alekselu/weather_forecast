@@ -2,9 +2,14 @@
 from datetime import date, timedelta
 from pathlib import Path
 import pandas as pd
-from app.params import classify_params
+from sqlalchemy import select
+
 from app.ml.registry import ModelRegistry
 from app.schemas.forecast import PredictRequest, PredictResponse
+from app.db.session import get_db_connections
+from app.db.models.city import City as CityTable
+from app.db.models.weather_daily import WeatherDaily
+from app.db.models.weather_hourly import WeatherHourly
 
 
 def _date_range(start: date, end: date) -> list[date]:
@@ -20,9 +25,12 @@ class Predictor:
         ensemble = self._registry.active
         if ensemble is None:
             raise RuntimeError("Model not loaded")
+
         dates = _date_range(request.start_date, request.end_date)
         X_future = self._build_features(request.latitude, request.longitude, dates)
+
         result = PredictResponse()
+
         for target in request.daily:
             X_history, y_history = self._load_history(
                 request.latitude, request.longitude, target
@@ -35,6 +43,7 @@ class Predictor:
                 y_history=y_history,
             )
             result.daily[target] = [round(float(v), 2) for v in preds]
+
         for target in request.hourly:
             X_future_h = self._build_hourly_features(
                 request.latitude, request.longitude, dates
@@ -50,7 +59,7 @@ class Predictor:
                 y_history=y_history_h,
             )
             result.hourly[target] = [round(float(v), 2) for v in preds]
-        print("Returning result...")
+
         return result
 
     def _build_features(self, lat, lon, dates) -> pd.DataFrame:
@@ -61,18 +70,74 @@ class Predictor:
         return df
 
     def _build_hourly_features(self, lat, lon, dates) -> pd.DataFrame:
-        return self._build_features(lat=lat, lon=lon, dates=dates)
+        """Разворачивает даты в почасовые слоты (24 строки на каждый день)."""
+        rows = []
+        for d in dates:
+            for hour in range(24):
+                rows.append({
+                    "date": pd.Timestamp(d).replace(hour=hour),
+                    "lat": lat,
+                    "lon": lon,
+                })
+        return pd.DataFrame(rows)
 
-    def _load_history(self, lat, lon, target) -> tuple[pd.DataFrame, pd.Series]:
-        """WARNING: Заглушка до тех пор, пока данные не будут положены в БД."""
-        df = pd.read_csv(
-            Path(__file__).parent.parent.parent / "data_2023_2026_full.csv",
-            parse_dates=["time"],
-            date_format="%Y-%m-%d",
-        ).rename(columns={"time": "date"})
-        df["lat"] = lat
-        df["lon"] = lon
-        return df.drop(columns=[target]), df[target]
+    def _load_history(
+        self, lat: float, lon: float, target: str
+    ) -> tuple[pd.DataFrame, pd.Series]:
+        """Загружает дневную историю из БД по координатам города."""
+        conn = get_db_connections()
+        with conn.session_scope() as session:
+            stmt = (
+                select(
+                    WeatherDaily.date,
+                    CityTable.latitude,
+                    CityTable.longitude,
+                    getattr(WeatherDaily, target),
+                )
+                .join(CityTable, WeatherDaily.city_id == CityTable.id)
+                .where(CityTable.latitude == lat, CityTable.longitude == lon)
+                .order_by(WeatherDaily.date)
+            )
+            df = pd.read_sql(stmt, session.bind, parse_dates={"date": "%Y-%m-%d"})
 
-    def _load_history_hourly(self, lat, lon, target) -> tuple[pd.DataFrame, pd.Series]:
-        raise NotImplementedError
+        if df.empty:
+            raise ValueError(
+                f"No daily weather history found for lat={lat}, lon={lon}. "
+                "Add the city via POST /cities first."
+            )
+
+        df = df.rename(columns={"latitude": "lat", "longitude": "lon"})
+        y = df[target]
+        X = df.drop(columns=[target])
+        return X, y
+
+    def _load_history_hourly(
+        self, lat: float, lon: float, target: str
+    ) -> tuple[pd.DataFrame, pd.Series]:
+        """Загружает почасовую историю из БД по координатам города."""
+        conn = get_db_connections()
+        with conn.session_scope() as session:
+            stmt = (
+                select(
+                    WeatherHourly.datetime,
+                    CityTable.latitude,
+                    CityTable.longitude,
+                    getattr(WeatherHourly, target),
+                )
+                .join(CityTable, WeatherHourly.city_id == CityTable.id)
+                .where(CityTable.latitude == lat, CityTable.longitude == lon)
+                .order_by(WeatherHourly.datetime)
+            )
+            df = pd.read_sql(stmt, session.bind, parse_dates={"datetime": "%Y-%m-%dT%H:%M"})
+
+        if df.empty:
+            raise ValueError(
+                f"No hourly weather history found for lat={lat}, lon={lon}. "
+                "Add the city via POST /cities first."
+            )
+
+        df = df.rename(columns={"latitude": "lat", "longitude": "lon", "datetime": "date"})
+        y = df[target]
+        X = df.drop(columns=[target])
+        return X, y
+
