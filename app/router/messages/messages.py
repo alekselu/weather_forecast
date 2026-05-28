@@ -82,9 +82,25 @@ class DataParams(ABC):
 
 @dataclass
 class DailyDataParams(DataParams):
-    temperature_2m_mean: float
-    temperature_2m_min: float
-    temperature_2m_max: float
+    temperature_2m_mean
+    temperature_2m_min
+    temperature_2m_max
+    apparent_temperature_mean
+    apparent_temperature_min
+    apparent_temperature_max
+    precipitation_sum
+    rain_sum
+    snowfall_sum
+    precipitation_hours
+    pressure_msl_mean,
+    relative_humidity_2m_mean
+    wind_speed_10m_max
+    wind_gusts_10m_max
+    shortwave_radiation_sum
+    sunshine_duration
+    uv_index_max
+    daylight_duration
+    weather_code
 
     @classmethod
     def time_period(cls) -> TimePeriod:
@@ -94,7 +110,18 @@ class DailyDataParams(DataParams):
 # Maybe will be used later
 @dataclass
 class HourlyDataParams(DataParams):
-    temperature_2m: float
+    temperature_2m
+    apparent_temperature
+    precipitation
+    rain
+    snowfall
+    pressure_msl
+    relative_humidity_2m
+    wind_speed_10m
+    wind_gusts_10m
+    shortwave_radiation
+    visibility
+    uv_index
 
     @classmethod
     def time_period(cls) -> TimePeriod:
