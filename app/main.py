@@ -224,8 +224,8 @@ async def get_forecast(
 
     # ── 4. ML container query ───────────────────────────────────────────
     predict_request = PredictRequest(
-        latitude=coords.latitude,
-        longitude=coords.longitude,
+        latitude=round(coords.latitude, 1),
+        longitude=round(coords.longitude, 1),
         # latitude=59.57,
         # longitude=30.19,
         start_date=start_date,
