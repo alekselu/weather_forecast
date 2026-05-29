@@ -69,6 +69,7 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(
         trainer.run,
         trigger="cron",
+        day_of_week="sun",
         hour=settings.RETRAIN_HOUR,  # e.g. 2 (02:00 UTC)
         minute=settings.RETRAIN_MINUTE,  # e.g. 0
         id="retrain",
@@ -198,29 +199,29 @@ async def get_forecast(
     city_trainer: CityTrainer = req.app.state.city_trainer
 
     # ── Проверка наличия модели ───────────────────────────────────────
-    # model_ready = req.app.state.registry.has_city(city_key)  # новый метод ModelRegistry
+    model_ready = req.app.state.registry.has_city(city_key)  # новый метод ModelRegistry
 
-    # if not model_ready:
-    #     current_status = training_reg.status(city_key)
+    if not model_ready:
+        current_status = training_reg.status(city_key)
 
-    #     if current_status in (TrainingStatus.PENDING, TrainingStatus.RUNNING):
-    #         raise HTTPException(
-    #             status_code=503,
-    #             detail=f"Model for '{city}' is currently training. Retry later.",
-    #         )
+        if current_status in (TrainingStatus.PENDING, TrainingStatus.RUNNING):
+            raise HTTPException(
+                status_code=503,
+                detail=f"Model for '{city}' is currently training. Retry later.",
+            )
 
-    #     # Первый запрос для города — запускаем фоновый job
-    #     reserved = await training_reg.try_start(city_key)
-    #     if reserved:
-    #         asyncio.create_task(city_trainer.train_city(city_key, city, coords))
+        # Первый запрос для города — запускаем фоновый job
+        reserved = await training_reg.try_start(city_key)
+        if reserved:
+            asyncio.create_task(city_trainer.train_city(city_key, city, coords))
 
-    #     raise HTTPException(
-    #         status_code=400,
-    #         detail=(
-    #             f"No model found for '{city}'. "
-    #             "Training has been started. Retry in a few minutes."
-    #         ),
-    #     )
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"No model found for '{city}'. "
+                "Training has been started. Retry in a few minutes."
+            ),
+        )
 
     # ── 4. ML container query ───────────────────────────────────────────
     predict_request = PredictRequest(

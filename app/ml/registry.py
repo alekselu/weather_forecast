@@ -12,7 +12,7 @@ import asyncio
 import logging
 import datetime
 from typing import Optional
-
+from app.ml.core.forecast_model import ForecastModel
 from app.ml.models.forecaster_ensemble import ForecasterGate
 
 logger = logging.getLogger(__name__)
@@ -86,6 +86,9 @@ class ModelRegistry:
         return any(
             self._active.has_model(target, city_key) for target in ALL_DAILY_PARAMS
         )
+
+    def register_model(self, target: str, model: ForecastModel, city: str = None):
+        self._active.register_model(target=target, model=model, city=city)
 
     # ── Init at start ────────────────────────────────────────────
     async def load_from_disk(self, path: str) -> None:
