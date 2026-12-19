@@ -17,6 +17,8 @@ asgi-lifespan
 once-py
 python-dotenv
 SQLAlchemy
+kubernetes
+minio
 pandas
 numpy
 scikit-learn

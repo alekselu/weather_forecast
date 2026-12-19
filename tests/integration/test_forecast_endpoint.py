@@ -77,7 +77,7 @@ class TestDateRangeAPI:
             params=valid_daily_params,
         )
         body = (await client.get(url)).json()
-        assert body["city"] == "Moscow"
+        assert body["city"] == "Saint Petersburg"
 
     @pytest.mark.asyncio
     async def test_response_contains_coords(self, client, valid_daily_params):

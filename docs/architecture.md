@@ -1,5 +1,7 @@
 # Weather Forecast System — Architecture
 
+Актуальная схема Kubernetes/OpenStack описана в [`docs/openstack-architecture.md`](openstack-architecture.md) и в корневом `README.md`. Ниже сохранено историческое описание процессов; часть сервисов и таблиц из раннего плана в коде не реализована.
+
 ## Процессы системы
 
 | # | Процесс | Триггер | Участники |

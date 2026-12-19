@@ -4,6 +4,7 @@ from pathlib import Path
 import pandas as pd
 from app.params import classify_params
 from app.ml.registry import ModelRegistry
+from app.ml.training.keys import format_city_key
 from app.schemas.forecast import PredictRequest, PredictResponse
 
 
@@ -22,13 +23,14 @@ class Predictor:
             raise RuntimeError("Model not loaded")
         dates = _date_range(request.start_date, request.end_date)
         X_future = self._build_features(request.latitude, request.longitude, dates)
+        city_key = format_city_key(request.latitude, request.longitude)
         result = PredictResponse()
         for target in request.daily:
             X_history, y_history = self._load_history(
                 request.latitude, request.longitude, target
             )
             preds = ensemble.predict(
-                city=f"{request.latitude},{request.longitude}",
+                city=city_key,
                 target=target,
                 X_future=X_future,
                 X_history=X_history,
@@ -43,7 +45,7 @@ class Predictor:
                 request.latitude, request.longitude, target
             )
             preds = ensemble.predict(
-                city=f"{request.latitude},{request.longitude}",
+                city=city_key,
                 target=target,
                 X_future=X_future_h,
                 X_history=X_history_h,

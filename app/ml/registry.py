@@ -42,6 +42,13 @@ class ModelRegistry:
     def is_ready(self) -> bool:
         return self._active is not None
 
+    def has_city(self, city_key: str) -> bool:
+        if self._active is None:
+            return False
+        if hasattr(self._active, "has_city"):
+            return self._active.has_city(city_key)
+        return True
+
     # ── Init at start ────────────────────────────────────────────
     async def load_from_disk(self, path: str) -> None:
         """Load saved ensemble when the container starts."""
@@ -51,6 +58,42 @@ class ModelRegistry:
             self._version = self._read_version(path)
         logger.info("Model loaded from %s (version=%s)", path, self._version)
 
+    async def load_ensemble(self, ensemble: ForecasterGate, version: str) -> None:
+        async with self._lock:
+            self._staging = ensemble
+        await self.promote(version)
+
+    async def reload_active_from_store(self) -> bool:
+        """Load the DB-designated active version. Keep previous model on failure."""
+        from app.ml.storage.artifact_store import get_artifact_store
+        from app.ml.training.training_registry import TrainingRegistry
+
+        try:
+            training_registry = TrainingRegistry()
+            active = training_registry.get_active_version()
+        except Exception:
+            logger.exception("Cannot read active model version from DB")
+            return False
+        if active is None:
+            return False
+        if active.version_id == self._version and self._active is not None:
+            return True
+        try:
+            store = get_artifact_store()
+            store.validate_ensemble(active.version_id)
+            ensemble, _meta = store.load_ensemble(active.version_id)
+        except Exception:
+            logger.exception(
+                "Failed to load model version %s; keeping current active model",
+                active.version_id,
+            )
+            return False
+        async with self._lock:
+            self._active = ensemble
+            self._version = active.version_id
+        logger.info("Inference replica switched to version=%s", active.version_id)
+        return True
+
     # ── Переобучение и атомарная подмена ───────────────────────────────────
     async def begin_retraining(self) -> bool:
         """Returns False if retraining has already begun."""
@@ -59,6 +102,9 @@ class ModelRegistry:
                 return False
             self._retraining = True
         return True
+
+    def set_retraining(self, value: bool) -> None:
+        self._retraining = value
 
     def set_staging(self, ensemble: ForecasterGate) -> None:
         """Called from the training thread (executor) — without await."""

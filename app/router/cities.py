@@ -10,6 +10,22 @@ from app.utils.structures import City, Coordinates
 router = APIRouter(prefix="/cities", tags=["cities"])
 
 
+async def _ingest_and_train_city(service: CityService, city: City, coords) -> None:
+    await service.ingest_data_for_city(city, coords)
+    try:
+        from app.db.utils import ApiDbProxy
+        from app.main import trainer
+
+        db_city = ApiDbProxy().check_city_existence(city)
+        await trainer.run_city(db_city.id, trigger="cities")
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception(
+            "Failed to start city training after ingest for %s", city.name
+        )
+
+
 # ── Schemas ──────────────────────────────────────────────────────────────────
 
 class AddCityRequest(BaseModel):
@@ -79,8 +95,8 @@ async def add_city(
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-    # Фоновая задача: загрузка данных из Open-Meteo
-    background_tasks.add_task(service.ingest_data_for_city, city, coords)
+    # Фоновая задача: загрузка данных из Open-Meteo и обучение моделей города
+    background_tasks.add_task(_ingest_and_train_city, service, city, coords)
 
     return AddCityResponse(
         name=city.name,

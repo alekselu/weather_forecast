@@ -1,0 +1,44 @@
+---
+- name: Check whether k0s binary exists
+  ansible.builtin.stat:
+    path: /usr/local/bin/k0s
+  register: k0s_bin
+
+- name: Fetch k0s binary from control plane to Ansible controller
+  ansible.builtin.fetch:
+    src: /usr/local/bin/k0s
+    dest: /tmp/weather-k0s-bin
+    flat: true
+  delegate_to: "{{ groups['control'][0] }}"
+  when: not k0s_bin.stat.exists
+  run_once: true
+
+- name: Install k0s binary on worker
+  ansible.builtin.copy:
+    src: /tmp/weather-k0s-bin
+    dest: /usr/local/bin/k0s
+    mode: "0755"
+  when: not k0s_bin.stat.exists
+
+- name: Read worker token from control plane
+  ansible.builtin.slurp:
+    src: /opt/weather-forecast/worker-token
+  delegate_to: "{{ groups['control'][0] }}"
+  register: token_file
+
+- name: Write worker token locally
+  ansible.builtin.copy:
+    dest: /opt/weather-forecast/worker-token
+    content: "{{ token_file.content | b64decode }}"
+    mode: "0600"
+
+- name: Install k0s worker service
+  ansible.builtin.command: k0s install worker --token-file /opt/weather-forecast/worker-token
+  args:
+    creates: /etc/systemd/system/k0sworker.service
+
+- name: Start k0s worker
+  ansible.builtin.service:
+    name: k0sworker
+    state: started
+    enabled: true

@@ -11,6 +11,6 @@ export default defineConfig(({ mode }) => {
     server: {
       port: Number.isFinite(port) ? port : 5173,
     },
-    base: env.FRONTEND_BASE + '/',
+    base: (env.FRONTEND_BASE || process.env.FRONTEND_BASE || '') + '/',
   }
 })

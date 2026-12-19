@@ -1,0 +1,39 @@
+---
+- name: Check whether local-path StorageClass exists
+  ansible.builtin.command: k0s kubectl get storageclass local-path
+  register: local_path_sc
+  changed_when: false
+  failed_when: false
+
+- name: Copy local-path manifest
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/files/local-path-storage.yaml"
+    dest: /opt/weather-forecast/local-path-storage.yaml
+    mode: "0644"
+  when: local_path_sc.rc != 0
+
+- name: Install local-path provisioner
+  ansible.builtin.command: k0s kubectl apply -f /opt/weather-forecast/local-path-storage.yaml
+  when: local_path_sc.rc != 0
+
+- name: Mark local-path as default StorageClass
+  ansible.builtin.command: >
+    k0s kubectl patch storageclass local-path
+    -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
+
+- name: Copy metrics-server manifest if present
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/files/metrics-server.yaml"
+    dest: /opt/weather-forecast/metrics-server.yaml
+    mode: "0644"
+  failed_when: false
+
+- name: Install metrics-server from local manifest
+  ansible.builtin.command: k0s kubectl apply -f /opt/weather-forecast/metrics-server.yaml
+  failed_when: false
+
+- name: Allow metrics-server to scrape kubelets with self-signed certs
+  ansible.builtin.command: >
+    k0s kubectl -n kube-system patch deployment metrics-server --type=json
+    -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+  failed_when: false

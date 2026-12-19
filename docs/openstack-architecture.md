@@ -1,0 +1,30 @@
+# Архитектура развёртывания weather_forecast в OpenStack
+
+## Компоненты
+
+- Terraform создаёт отдельные VM `weather-forecast-cp` и `weather-forecast-worker-N` в существующей сети `student-net`.
+- Ansible ставит k0s, синхронизирует часы через chrony, настраивает local-path storage и выкладывает приложение.
+- Kubernetes namespace `weather-forecast` содержит frontend, FastAPI, PostgreSQL, MinIO, CronJob переобучения и CronJob обновления погоды.
+- Coordinator создаёт Indexed Job. Каждый pod обучает одну пару `(city, target, daily)`.
+
+## Жизненный цикл модели
+
+1. Trigger создаёт `training_runs`, если нет активного run того же scope.
+2. Workers пишут артефакты задач в MinIO и статусы в PostgreSQL.
+3. Coordinator собирает ансамбль, проверяет checksum и полноту, публикует новую active version.
+4. Реплики API обнаруживают новую версию и атомарно меняют модель в памяти.
+5. Неуспешный run не снимает предыдущую active version.
+6. `POST /models/rollback` возвращает указатель на предыдущую успешную версию.
+
+## Ограничения стенда
+
+- Magnum в каталоге OpenStack нет, поэтому кластер собирается на k0s.
+- На 13.12.2026 оставался один свободный floating IP; квоты нужно перепроверять перед apply.
+- Существующие машины `anemia-k8s` и `automl-server` не используются и не изменяются.
+- Учётные данные OpenStack/VPN/SSH переиспользуются с диска и не хранятся в Git.
+
+## Проверка масштабируемости
+
+Сравните время одного набора city × target при `TRAINING_PARALLELISM=1` и `TRAINING_PARALLELISM=N`. Имеет смысл только при реальном обучении SARIMAX, а не на mock-задачах.
+
+Если OpenStack временно недоступен, локально проверяются unit-тесты coordinator, duplicate lock, merge/rollback и Docker Compose.

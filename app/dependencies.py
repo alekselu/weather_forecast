@@ -15,5 +15,11 @@ def get_model_registry() -> ModelRegistry:
     return ModelRegistry()
 
 
+def get_trainer():
+    from app.main import trainer
+
+    return trainer
+
+
 def get_geo_coder() -> GeoCoder:
     return _get_geo_coder()

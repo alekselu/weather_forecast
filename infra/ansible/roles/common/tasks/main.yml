@@ -1,0 +1,32 @@
+---
+- name: Wait for SSH
+  ansible.builtin.wait_for_connection:
+    timeout: 300
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - chrony
+      - curl
+      - ca-certificates
+      - apt-transport-https
+      - python3
+      - tar
+    state: present
+    update_cache: true
+  retries: 5
+  delay: 10
+  register: apt_install
+  until: apt_install is succeeded
+
+- name: Enable chrony
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true
+
+- name: Ensure artifact directory exists
+  ansible.builtin.file:
+    path: /opt/weather-forecast
+    state: directory
+    mode: "0755"

@@ -29,6 +29,9 @@ from app.ml.predictor import Predictor
 from app.ml.routers import predict, health, retrain
 from app.config import settings
 from app.router.cities import router as cities_router
+from app.ml.training.keys import format_city_key
+import asyncio
+import os
 
 setup_logging()
 default_logger = logging.getLogger(__name__)
@@ -40,35 +43,59 @@ predictor = Predictor(registry)
 scheduler = AsyncIOScheduler()
 
 
+async def _watch_model_versions() -> None:
+    while True:
+        try:
+            registry.set_retraining(trainer.is_running())
+            await registry.reload_active_from_store()
+        except Exception:
+            logger.exception("Model version watcher failed")
+        await asyncio.sleep(settings.MODEL_WATCH_INTERVAL_SEC)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.registry = registry
     app.state.predictor = predictor
     app.state.trainer = trainer
     # ── Start ──────────────────────────────────────────────────────────────
-    import os
-
-    ensemble_pkl = os.path.join(settings.MODEL_PATH, "ensemble.pkl")
     print("In life span")
-    if os.path.exists(ensemble_pkl):
+    loaded = await registry.reload_active_from_store()
+    ensemble_pkl = os.path.join(settings.MODEL_PATH, "ensemble.pkl")
+    if not loaded and os.path.exists(ensemble_pkl):
         print(f"Loading saved model from {os.path.abspath(ensemble_pkl)}...")
-        await registry.load_from_disk(settings.MODEL_PATH)
-    else:
-        print("Training model...")
-        await trainer.run()
-    # ── Retraining scheduler ────────────────────────────────────────────
-    scheduler.add_job(
-        trainer.run,
-        trigger="cron",
-        hour=settings.RETRAIN_HOUR,  # e.g. 2 (02:00 UTC)
-        minute=settings.RETRAIN_MINUTE,  # e.g. 0
-        id="retrain",
-        replace_existing=True,
-    )
-    scheduler.start()
+        try:
+            await registry.load_from_disk(settings.MODEL_PATH)
+            loaded = True
+        except Exception:
+            logger.exception("Failed to load legacy ensemble.pkl")
+    skip_train = os.getenv("SKIP_LIFESPAN_TRAINING", "").lower() in {"1", "true", "yes"}
+    if not loaded and settings.AUTO_TRAIN_ON_START and not skip_train:
+        print("Scheduling initial training without blocking API startup...")
+        asyncio.create_task(trainer.run(trigger="startup"))
+    watch_task = asyncio.create_task(_watch_model_versions())
+    # Local Compose keeps an in-process weekly scheduler; Kubernetes uses CronJob.
+    if settings.TRAINING_BACKEND == "local" and not skip_train:
+        scheduler.add_job(
+            trainer.run,
+            trigger="cron",
+            day_of_week="sun",
+            hour=settings.RETRAIN_HOUR,
+            minute=settings.RETRAIN_MINUTE,
+            timezone="Europe/Moscow",
+            id="retrain",
+            replace_existing=True,
+        )
+        scheduler.start()
     yield
     # ── Stopping ──────────────────────────────────────────────────────────
-    scheduler.shutdown(wait=False)
+    watch_task.cancel()
+    try:
+        await watch_task
+    except asyncio.CancelledError:
+        pass
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
     client = get_ml_client()
     await client.aclose()
 
@@ -193,18 +220,35 @@ async def get_forecast(
         daily=daily_params,
     )
     predict_request = PredictRequest(
-        # latitude=coords.latitude,
-        # longitude=coords.longitude,
-        latitude=59.57,
-        longitude=30.19,
+        latitude=coords.latitude,
+        longitude=coords.longitude,
         start_date=start_date,
         end_date=end_date,
         hourly=hourly_params,
         daily=daily_params,
     )
+    city_key = format_city_key(coords.latitude, coords.longitude)
+    registry_state = req.app.state.registry
+    trainer_state = req.app.state.trainer
+    if registry_state.is_ready() and not registry_state.has_city(city_key):
+        try:
+            from app.db.utils import ApiDbProxy
+            from app.ml.training.historical_fetcher import HistoricalFetcher
+
+            fetcher = HistoricalFetcher()
+            await fetcher.ensure_city_history(city, country_code)
+            db_city = ApiDbProxy().check_city_existence(City(city, country_code))
+            asyncio.create_task(trainer_state.run_city(db_city.id, trigger="forecast"))
+        except Exception:
+            logger.exception("Failed to start training for new city %s", city)
+        raise HTTPException(
+            status_code=503,
+            detail="Model for this city is not ready yet. Training has been scheduled.",
+        )
     try:
-        # payload: ForecastPayload = await ml_client.predict(ml_request)
         payload: ForecastPayload = ml_client.sync_predict(predict_request, req)
+    except HTTPException:
+        raise
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 503:
             raise HTTPException(status_code=503, detail="ML model is not available.")

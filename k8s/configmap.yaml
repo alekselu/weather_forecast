@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: weather-config
+  namespace: weather-forecast
+data:
+  MODEL_PATH: /models
+  TRAINING_BACKEND: k8s
+  ARTIFACT_BACKEND: minio
+  TRAINING_PARALLELISM: "2"
+  TRAINING_MAX_ATTEMPTS: "3"
+  TRAINING_TASK_TIMEOUT_SEC: "1800"
+  AUTO_TRAIN_ON_START: "false"
+  MODEL_WATCH_INTERVAL_SEC: "10"
+  KUBERNETES_NAMESPACE: weather-forecast
+  TRAINING_IMAGE: weather-forecast-api:local
+  MINIO_ENDPOINT: minio:9000
+  MINIO_BUCKET: weather-models
+  MINIO_SECURE: "false"
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: weather
+  POSTGRES_USER: weather
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: weather
+  DB_USER: weather
+  ML_SERVICE_URL: http://api:8000
+  LOG_LEVEL: INFO
+  SKIP_LIFESPAN_TRAINING: "true"
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"

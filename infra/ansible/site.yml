@@ -1,0 +1,25 @@
+---
+- name: Prepare all cluster nodes
+  hosts: k0s_cluster
+  become: true
+  roles:
+    - common
+
+- name: Install k0s control plane
+  hosts: control
+  become: true
+  roles:
+    - k0s_control
+
+- name: Join k0s workers
+  hosts: workers
+  become: true
+  roles:
+    - k0s_worker
+
+- name: Configure storage, images and application
+  hosts: control
+  become: true
+  roles:
+    - storage
+    - apps

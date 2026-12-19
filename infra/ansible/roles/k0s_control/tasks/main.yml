@@ -1,0 +1,76 @@
+---
+- name: Check whether k0s binary exists
+  ansible.builtin.stat:
+    path: /usr/local/bin/k0s
+  register: k0s_bin
+
+- name: Copy k0s binary from Ansible controller cache
+  ansible.builtin.copy:
+    src: "{{ k0s_local_binary }}"
+    dest: /usr/local/bin/k0s
+    mode: "0755"
+  when:
+    - not k0s_bin.stat.exists
+    - k0s_local_binary | length > 0
+
+- name: Download k0s on controller when missing
+  ansible.builtin.get_url:
+    url: "https://github.com/k0sproject/k0s/releases/download/{{ k0s_version }}/k0s-{{ k0s_version }}-amd64"
+    dest: /usr/local/bin/k0s
+    mode: "0755"
+  when:
+    - not k0s_bin.stat.exists
+    - k0s_local_binary | length == 0
+  register: k0s_download
+  failed_when: false
+
+- name: Fail if k0s is still missing
+  ansible.builtin.stat:
+    path: /usr/local/bin/k0s
+  register: k0s_bin_after
+
+- name: Abort when k0s binary is unavailable
+  ansible.builtin.fail:
+    msg: "k0s binary is missing. Provide k0s_local_binary or restore outbound internet."
+  when: not k0s_bin_after.stat.exists
+
+- name: Install k0s controller service
+  ansible.builtin.command: k0s install controller --enable-worker
+  args:
+    creates: /etc/systemd/system/k0scontroller.service
+
+- name: Start k0s controller
+  ansible.builtin.service:
+    name: k0scontroller
+    state: started
+    enabled: true
+
+- name: Wait for Kubernetes API
+  ansible.builtin.command: k0s kubectl get --raw=/readyz
+  register: k0s_ready
+  retries: 30
+  delay: 5
+  until: k0s_ready.rc == 0
+  changed_when: false
+
+- name: Create worker join token
+  ansible.builtin.command: k0s token create --role=worker --expiry=24h
+  register: worker_token
+  changed_when: true
+
+- name: Save worker token on controller
+  ansible.builtin.copy:
+    dest: /opt/weather-forecast/worker-token
+    content: "{{ worker_token.stdout }}"
+    mode: "0600"
+
+- name: Remember token for workers
+  ansible.builtin.set_fact:
+    k0s_worker_token: "{{ worker_token.stdout }}"
+
+- name: Publish token to workers
+  ansible.builtin.add_host:
+    name: "{{ item }}"
+    k0s_worker_token: "{{ worker_token.stdout }}"
+    groups: workers
+  loop: "{{ groups['workers'] }}"
