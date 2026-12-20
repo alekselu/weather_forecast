@@ -10,6 +10,7 @@
 
 Реальное обучение и Postgres не нужны.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -18,8 +19,11 @@ import pytest_asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 from httpx import ASGITransport, AsyncClient
 
-from tests.conftest import FakeRegistryReady, FakeRegistryNotReady, FakeRegistryRetraining
-
+from tests.conftest import (
+    FakeRegistryReady,
+    FakeRegistryNotReady,
+    FakeRegistryRetraining,
+)
 
 # ── Дополнительные фейки, специфичные для ML-тестов ────────────────────────
 
@@ -35,7 +39,10 @@ class FakeTrainer:
         return self.should_report_running
 
     async def reserve(self, **kwargs):
-        return {"status": "already_running" if self.is_running() else "started", "run_id": 1}
+        return {
+            "status": "already_running" if self.is_running() else "started",
+            "run_id": 1,
+        }
 
     async def execute_reserved(self, run_id):
         self.called = True

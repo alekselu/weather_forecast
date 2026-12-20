@@ -36,8 +36,20 @@ async def bootstrap(city_name: str = DEFAULT_CITY) -> None:
         # Already initialized deployments can be updated without downloading
         # their history again. An old daily-only ensemble needs its hourly models.
         if all(
-            any(ensemble.has_model(target, format_city_key(place.coords.latitude, place.coords.longitude)) for target in DAILY_PARAMS)
-            and any(ensemble.has_model(target, format_city_key(place.coords.latitude, place.coords.longitude)) for target in HOURLY_PARAMS)
+            any(
+                ensemble.has_model(
+                    target,
+                    format_city_key(place.coords.latitude, place.coords.longitude),
+                )
+                for target in DAILY_PARAMS
+            )
+            and any(
+                ensemble.has_model(
+                    target,
+                    format_city_key(place.coords.latitude, place.coords.longitude),
+                )
+                for target in HOURLY_PARAMS
+            )
             for place in cities
         ):
             logger.info("Existing daily and hourly models are ready")

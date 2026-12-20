@@ -71,7 +71,9 @@ class TrainingCoordinator:
             try:
                 self.registry.mark_running(run_id)
                 if not self.registry.list_tasks(run_id):
-                    cities = self.registry.list_cities(run.city_id if run.scope == "city" else None)
+                    cities = self.registry.list_cities(
+                        run.city_id if run.scope == "city" else None
+                    )
                     if not cities:
                         raise RuntimeError("No cities available for training")
                     if run.scope == "city":
@@ -86,14 +88,20 @@ class TrainingCoordinator:
 
                         asyncio.run(ingest())
                     if not self.registry.create_tasks(run_id, cities):
-                        raise RuntimeError("No weather series have enough observations for training")
+                        raise RuntimeError(
+                            "No weather series have enough observations for training"
+                        )
 
                 backend = get_training_backend()
                 for _ in range(settings.TRAINING_MAX_ATTEMPTS + 1):
                     backend.run_tasks(self.registry, self.store, run_id)
-                    if not self.registry.list_tasks(run_id, statuses=("pending", "running")):
+                    if not self.registry.list_tasks(
+                        run_id, statuses=("pending", "running")
+                    ):
                         break
-                failed = self.registry.list_tasks(run_id, statuses=("failed", "pending", "running"))
+                failed = self.registry.list_tasks(
+                    run_id, statuses=("failed", "pending", "running")
+                )
                 succeeded = self.registry.list_tasks(run_id, statuses=("succeeded",))
                 if failed or not succeeded:
                     raise RuntimeError(
@@ -114,6 +122,14 @@ class TrainingCoordinator:
         targets = set()
         for task in tasks:
             payload = self.store.get_task_artifact(task.artifact_uri)
+            if (
+                payload.get("city_id"),
+                payload.get("target"),
+                payload.get("granularity", "daily"),
+            ) != (task.city_id, task.target, task.granularity):
+                raise ValueError(f"Training artifact does not match task {task.id}")
+            if payload.get("model") is None:
+                raise ValueError(f"Training task {task.id} produced no model")
             ensemble.register_model(
                 target=payload["target"],
                 model=payload["model"],
@@ -124,7 +140,11 @@ class TrainingCoordinator:
             mae = (payload.get("metrics") or {}).get("mae")
             if mae is not None:
                 maes.append(float(mae))
-        version_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:12]
+        version_id = (
+            datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+            + "-"
+            + uuid4().hex[:12]
+        )
         parent = self.registry.get_active_version()
         metrics = {
             "mae": (sum(maes) / len(maes)) if maes else None,

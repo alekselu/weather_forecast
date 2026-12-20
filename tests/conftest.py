@@ -278,7 +278,10 @@ class FakeTrainer:
         return self._running
 
     async def reserve(self, **kwargs):
-        return {"status": "already_running" if self.is_running() else "started", "run_id": 1}
+        return {
+            "status": "already_running" if self.is_running() else "started",
+            "run_id": 1,
+        }
 
     async def execute_reserved(self, run_id):
         self.called = True
@@ -376,7 +379,11 @@ async def client_retraining(fake_geocoder, fake_registry_retraining):
 
     app.dependency_overrides[get_geo_coder] = lambda: fake_geocoder
     app.dependency_overrides[get_model_registry] = lambda: fake_registry_retraining
-    bind_app_state(fake_registry_retraining, trainer=FakeTrainer(running=True), predictor=FakePredictor())
+    bind_app_state(
+        fake_registry_retraining,
+        trainer=FakeTrainer(running=True),
+        predictor=FakePredictor(),
+    )
 
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"

@@ -6,6 +6,7 @@ import logging
 from datetime import timedelta
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from sqlalchemy import func, select
 
@@ -55,7 +56,9 @@ def load_city_frame(city_id: int, target: str, granularity: str) -> pd.DataFrame
     return frame.drop_duplicates(time_field, keep="last").reset_index(drop=True)
 
 
-def _holdout_mae(model: SARIMAXForecaster, X: pd.DataFrame, y: pd.Series, minimum: int) -> float | None:
+def _holdout_mae(
+    model: SARIMAXForecaster, X: pd.DataFrame, y: pd.Series, minimum: int
+) -> float | None:
     if len(y) < minimum + 5:
         return None
     split = max(minimum, int(len(y) * 0.8))
@@ -73,7 +76,9 @@ def _holdout_mae(model: SARIMAXForecaster, X: pd.DataFrame, y: pd.Series, minimu
         return None
 
 
-def train_city_target(city_id: int, target: str, granularity: str = "daily") -> dict[str, Any]:
+def train_city_target(
+    city_id: int, target: str, granularity: str = "daily"
+) -> dict[str, Any]:
     if granularity not in TRAINING_SOURCES:
         raise ValueError(f"Unsupported granularity: {granularity}")
     _, timestamp, targets, minimum = TRAINING_SOURCES[granularity]
@@ -83,7 +88,9 @@ def train_city_target(city_id: int, target: str, granularity: str = "daily") -> 
     time_field = timestamp.key
     valid = frame[target].notna().sum()
     if valid < minimum:
-        raise ValueError(f"Not enough {granularity} rows for {target}, city {city_id}: {valid}")
+        raise ValueError(
+            f"Not enough {granularity} rows for {target}, city {city_id}: {valid}"
+        )
 
     lat = float(frame.iloc[0]["latitude"])
     lon = float(frame.iloc[0]["longitude"])
@@ -99,6 +106,14 @@ def train_city_target(city_id: int, target: str, granularity: str = "daily") -> 
     if granularity == "hourly":
         model.exog_cols += ["hour_sin", "hour_cos"]
     model.fit(X, y)
+    sample = X.iloc[-1:].copy()
+    sample[time_field] = sample[time_field] + pd.Timedelta(
+        hours=1 if granularity == "hourly" else 24
+    )
+    if not np.isfinite(model.predict(sample)).all():
+        raise ValueError(
+            f"Model for {target}, city {city_id} produced a non-finite forecast"
+        )
     mae = _holdout_mae(model, X, y, minimum)
     return {
         "city_id": city_id,

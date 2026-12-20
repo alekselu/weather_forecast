@@ -21,7 +21,6 @@ from app.db.models.training import (
 from app.db.session import get_db_connections
 from app.ml.training.city_trainer import TRAINING_SOURCES, training_conditions
 
-
 _LOCAL_EXECUTION_LOCK = threading.Lock()
 
 
@@ -42,7 +41,9 @@ class TrainingRegistry:
         """
         engine = self._conn.engine
         if engine.dialect.name == "postgresql":
-            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            with engine.connect().execution_options(
+                isolation_level="AUTOCOMMIT"
+            ) as conn:
                 args = {"namespace": 742305, "run_id": run_id}
                 acquired = conn.scalar(
                     text("SELECT pg_try_advisory_lock(:namespace, :run_id)"), args
@@ -51,7 +52,9 @@ class TrainingRegistry:
                     yield acquired
                 finally:
                     if acquired:
-                        conn.execute(text("SELECT pg_advisory_unlock(:namespace, :run_id)"), args)
+                        conn.execute(
+                            text("SELECT pg_advisory_unlock(:namespace, :run_id)"), args
+                        )
         else:
             acquired = _LOCAL_EXECUTION_LOCK.acquire(blocking=False)
             try:
@@ -96,7 +99,9 @@ class TrainingRegistry:
             try:
                 session.flush()
             except IntegrityError as exc:
-                raise DuplicateTrainingRun("Active training run already exists") from exc
+                raise DuplicateTrainingRun(
+                    "Active training run already exists"
+                ) from exc
             session.refresh(run)
             session.expunge(run)
             return run
@@ -139,7 +144,9 @@ class TrainingRegistry:
             session.expunge(run)
             return run
 
-    def has_active_run(self, scope: str | None = None, city_id: int | None = None) -> bool:
+    def has_active_run(
+        self, scope: str | None = None, city_id: int | None = None
+    ) -> bool:
         with self._conn.get_session() as session:
             query = session.query(TrainingRun).filter(
                 TrainingRun.status.in_(ACTIVE_RUN_STATUSES)
@@ -195,7 +202,9 @@ class TrainingRegistry:
                 session.expunge(task)
         return created
 
-    def list_tasks(self, run_id: int, statuses: tuple[str, ...] | None = None) -> list[TrainingTask]:
+    def list_tasks(
+        self, run_id: int, statuses: tuple[str, ...] | None = None
+    ) -> list[TrainingTask]:
         with self._conn.get_session() as session:
             query = session.query(TrainingTask).filter(TrainingTask.run_id == run_id)
             if statuses:
@@ -205,7 +214,9 @@ class TrainingRegistry:
                 session.expunge(task)
             return tasks
 
-    def claim_task(self, task_id: int, worker: str, max_attempts: int) -> TrainingTask | None:
+    def claim_task(
+        self, task_id: int, worker: str, max_attempts: int
+    ) -> TrainingTask | None:
         with self._conn.session_scope() as session:
             stmt = (
                 update(TrainingTask)
@@ -245,7 +256,9 @@ class TrainingRegistry:
             task = session.get(TrainingTask, task_id)
             if task is None:
                 raise ValueError(f"Unknown task {task_id}")
-            if attempt is not None and (task.status != "running" or task.attempt != attempt):
+            if attempt is not None and (
+                task.status != "running" or task.attempt != attempt
+            ):
                 raise RuntimeError(f"Stale training task completion: {task_id}")
             task.status = "succeeded"
             task.artifact_uri = artifact_uri
@@ -253,12 +266,16 @@ class TrainingRegistry:
             task.finished_at = datetime.utcnow()
             task.error = None
 
-    def fail_task(self, task_id: int, error: str, max_attempts: int, attempt: int | None = None) -> None:
+    def fail_task(
+        self, task_id: int, error: str, max_attempts: int, attempt: int | None = None
+    ) -> None:
         with self._conn.session_scope() as session:
             task = session.get(TrainingTask, task_id)
             if task is None:
                 raise ValueError(f"Unknown task {task_id}")
-            if attempt is not None and (task.status != "running" or task.attempt != attempt):
+            if attempt is not None and (
+                task.status != "running" or task.attempt != attempt
+            ):
                 return
             task.error = error[:4000]
             task.finished_at = datetime.utcnow()
@@ -375,7 +392,9 @@ class TrainingRegistry:
             session.expunge(row)
             return row
 
-    def previous_successful_version(self, current_version: str | None) -> ModelVersion | None:
+    def previous_successful_version(
+        self, current_version: str | None
+    ) -> ModelVersion | None:
         with self._conn.get_session() as session:
             query = session.query(ModelVersion).filter(
                 ModelVersion.status.in_(("retired", "active"))
@@ -391,7 +410,11 @@ class TrainingRegistry:
     def rollback_to(self, version_id: str) -> ModelVersion:
         with self._conn.session_scope() as session:
             self._lock_publication(session)
-            if session.query(TrainingRun).filter(TrainingRun.status.in_(ACTIVE_RUN_STATUSES)).first():
+            if (
+                session.query(TrainingRun)
+                .filter(TrainingRun.status.in_(ACTIVE_RUN_STATUSES))
+                .first()
+            ):
                 raise DuplicateTrainingRun("Cannot roll back while training is active")
             target = (
                 session.query(ModelVersion)

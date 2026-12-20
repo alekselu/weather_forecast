@@ -17,6 +17,7 @@
 
 Если имена функций отличаются — исправить импорты в начале файла.
 """
+
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -222,7 +223,6 @@ class TestPredictorWithCSVHistory:
         from app.ml.predictor import Predictor
         from app.schemas.forecast import PredictRequest
 
-
         request = PredictRequest(
             latitude=55.75,
             longitude=37.62,
@@ -246,7 +246,9 @@ class TestPredictorWithCSVHistory:
 
         predictor = Predictor(registry=fake_reg)
 
-        with patch.object(predictor, "_load_history", return_value=(df[["date"]], df[daily_col])):
+        with patch.object(
+            predictor, "_load_history", return_value=(df[["date"]], df[daily_col])
+        ):
             result = predictor.predict(request)
 
         assert len(result.daily[daily_col]) == n_days
@@ -274,7 +276,9 @@ class TestPredictorWithCSVHistory:
         )
 
         predictor = Predictor(registry=fake_reg)
-        with patch.object(predictor, "_load_history", return_value=(df[["date"]], df[daily_col])):
+        with patch.object(
+            predictor, "_load_history", return_value=(df[["date"]], df[daily_col])
+        ):
             result = predictor.predict(request)
 
         for v in result.daily[daily_col]:
@@ -302,7 +306,9 @@ class TestPredictorWithCSVHistory:
         fake_reg.active.predict.return_value = _pd.Series([10.0, 11.0, 12.0])
 
         predictor = Predictor(registry=fake_reg)
-        with patch.object(predictor, "_load_history", return_value=(df[["date"]], df[daily_col])):
+        with patch.object(
+            predictor, "_load_history", return_value=(df[["date"]], df[daily_col])
+        ):
             result = predictor.predict(request)
 
         for v in result.daily[daily_col]:
@@ -311,7 +317,6 @@ class TestPredictorWithCSVHistory:
     def test_predict_raises_when_model_not_ready(self, df, daily_col):
         from app.ml.predictor import Predictor
         from app.schemas.forecast import PredictRequest
-
 
         request = PredictRequest(
             latitude=55.75,
@@ -327,7 +332,9 @@ class TestPredictorWithCSVHistory:
         fake_reg.active = None
 
         predictor = Predictor(registry=fake_reg)
-        with patch.object(predictor, "_load_history", return_value=(df[["date"]], df[daily_col])):
+        with patch.object(
+            predictor, "_load_history", return_value=(df[["date"]], df[daily_col])
+        ):
             with pytest.raises(RuntimeError, match="[Mm]odel not loaded"):
                 predictor.predict(request)
 

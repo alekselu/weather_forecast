@@ -8,6 +8,7 @@ Principle:
 
 Predictions (predict) take _active without blocking - readonly operation is safe with concurrent queries because Python GIL and reference immutability guarantee consistency of ensemble image during the call.
 """
+
 import asyncio
 import logging
 import datetime
@@ -84,7 +85,9 @@ class ModelRegistry:
             store = get_artifact_store()
             meta = store.validate_ensemble(active.version_id)
             if active.checksum and meta.get("checksum") != active.checksum:
-                raise ValueError(f"Database checksum differs for version {active.version_id}")
+                raise ValueError(
+                    f"Database checksum differs for version {active.version_id}"
+                )
             ensemble, _ = store.load_ensemble(active.version_id)
             current = training_registry.get_active_version()
             if current is None or current.version_id != active.version_id:
@@ -95,7 +98,9 @@ class ModelRegistry:
             try:
                 candidate = await asyncio.to_thread(read_candidate)
             except Exception:
-                logger.exception("Cannot load active model version; keeping current model")
+                logger.exception(
+                    "Cannot load active model version; keeping current model"
+                )
                 return False
             if candidate is None:
                 return False

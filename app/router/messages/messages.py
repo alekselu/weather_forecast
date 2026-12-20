@@ -171,7 +171,9 @@ class Request:
             data_cls: type[DataParams] = _data_params_class(period)
             variable_names = data_cls.field_names()
             if period == TimePeriod.HOURLY:
-                variable_names = tuple(name for name in variable_names if name in HOURLY_PARAMS)
+                variable_names = tuple(
+                    name for name in variable_names if name in HOURLY_PARAMS
+                )
             result[period] = variable_names
         return result
 

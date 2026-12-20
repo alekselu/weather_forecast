@@ -144,13 +144,13 @@ class ApiDbProxy:
         # Serialize ingestion for the city and load existing rows in batches.
         with self.connection.session_scope() as session:
             session.execute(
-                select(CityTable.id)
-                .where(CityTable.id == db_city.id)
-                .with_for_update()
+                select(CityTable.id).where(CityTable.id == db_city.id).with_for_update()
             )
             batches = {}
             for data in response.data.data:
-                table = self._from_time_period_to_table_type(data.data_params.time_period())
+                table = self._from_time_period_to_table_type(
+                    data.data_params.time_period()
+                )
                 time_field = "date" if table is WeatherDaily else "datetime"
                 raw_time = data.params.time
                 timestamp = (
@@ -194,9 +194,7 @@ class ApiDbProxy:
             logger.info(f"Upserted {len(response.data.data)} records for city {city}")
 
 
-def load_weather_history(
-    session, city: str, target: str, before: date
-) -> pd.DataFrame:
+def load_weather_history(session, city: str, target: str, before: date) -> pd.DataFrame:
     """Load historical daily observations for a city before the given date."""
     from app.params import DAILY_PARAMS
 
@@ -210,4 +208,8 @@ def load_weather_history(
         .order_by(WeatherDaily.date)
     )
     rows = session.execute(stmt).fetchall()
-    return pd.DataFrame(rows, columns=["date", "value"]).sort_values("date").reset_index(drop=True)
+    return (
+        pd.DataFrame(rows, columns=["date", "value"])
+        .sort_values("date")
+        .reset_index(drop=True)
+    )

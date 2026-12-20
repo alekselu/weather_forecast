@@ -55,7 +55,9 @@ def atomic_joblib_dump(obj: Any, path: Path) -> str:
 
 class ArtifactStore(ABC):
     @abstractmethod
-    def put_task_artifact(self, run_id: int, city_id: int, target: str, model: Any) -> str:
+    def put_task_artifact(
+        self, run_id: int, city_id: int, target: str, model: Any
+    ) -> str:
         raise NotImplementedError
 
     @abstractmethod
@@ -63,7 +65,9 @@ class ArtifactStore(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def put_ensemble(self, version_id: str, ensemble: Any, meta: dict) -> tuple[str, str]:
+    def put_ensemble(
+        self, version_id: str, ensemble: Any, meta: dict
+    ) -> tuple[str, str]:
         raise NotImplementedError
 
     @abstractmethod
@@ -90,7 +94,9 @@ class LocalArtifactStore(ArtifactStore):
     def _version_dir(self, version_id: str) -> Path:
         return self.root / "versions" / version_id
 
-    def put_task_artifact(self, run_id: int, city_id: int, target: str, model: Any) -> str:
+    def put_task_artifact(
+        self, run_id: int, city_id: int, target: str, model: Any
+    ) -> str:
         path = self._task_path(run_id, city_id, target)
         atomic_joblib_dump(model, path)
         return str(path)
@@ -98,7 +104,9 @@ class LocalArtifactStore(ArtifactStore):
     def get_task_artifact(self, uri: str) -> Any:
         return joblib.load(uri)
 
-    def put_ensemble(self, version_id: str, ensemble: Any, meta: dict) -> tuple[str, str]:
+    def put_ensemble(
+        self, version_id: str, ensemble: Any, meta: dict
+    ) -> tuple[str, str]:
         version_dir = self._version_dir(version_id)
         version_dir.mkdir(parents=True, exist_ok=True)
         pkl_path = version_dir / "ensemble.pkl"
@@ -114,7 +122,11 @@ class LocalArtifactStore(ArtifactStore):
         version_dir = self._version_dir(version_id)
         ensemble = joblib.load(version_dir / "ensemble.pkl")
         meta_path = version_dir / "meta.json"
-        meta = json.loads(meta_path.read_text()) if meta_path.exists() else {"version": version_id}
+        meta = (
+            json.loads(meta_path.read_text())
+            if meta_path.exists()
+            else {"version": version_id}
+        )
         return ensemble, meta
 
     def ensemble_exists(self, version_id: str) -> bool:
@@ -168,7 +180,9 @@ class MinioArtifactStore(ArtifactStore):
         )
         if not self.client.bucket_exists(self.bucket):
             self.client.make_bucket(self.bucket)
-        self._local = LocalArtifactStore(Path(tempfile.gettempdir()) / "weather-minio-cache")
+        self._local = LocalArtifactStore(
+            Path(tempfile.gettempdir()) / "weather-minio-cache"
+        )
 
     def _put_file(self, object_name: str, path: Path) -> None:
         self.client.fput_object(self.bucket, object_name, str(path))
@@ -177,7 +191,9 @@ class MinioArtifactStore(ArtifactStore):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.client.fget_object(self.bucket, object_name, str(path))
 
-    def put_task_artifact(self, run_id: int, city_id: int, target: str, model: Any) -> str:
+    def put_task_artifact(
+        self, run_id: int, city_id: int, target: str, model: Any
+    ) -> str:
         local_uri = self._local.put_task_artifact(run_id, city_id, target, model)
         object_name = f"tasks/{run_id}/{city_id}/{target}.pkl"
         self._put_file(object_name, Path(local_uri))
@@ -189,16 +205,22 @@ class MinioArtifactStore(ArtifactStore):
         self._get_file(object_name, local_path)
         return joblib.load(local_path)
 
-    def put_ensemble(self, version_id: str, ensemble: Any, meta: dict) -> tuple[str, str]:
+    def put_ensemble(
+        self, version_id: str, ensemble: Any, meta: dict
+    ) -> tuple[str, str]:
         local_uri, checksum = self._local.put_ensemble(version_id, ensemble, meta)
         version_dir = self._local._version_dir(version_id)
-        self._put_file(f"versions/{version_id}/ensemble.pkl", version_dir / "ensemble.pkl")
+        self._put_file(
+            f"versions/{version_id}/ensemble.pkl", version_dir / "ensemble.pkl"
+        )
         self._put_file(f"versions/{version_id}/meta.json", version_dir / "meta.json")
         return f"s3://{self.bucket}/versions/{version_id}/ensemble.pkl", checksum
 
     def load_ensemble(self, version_id: str) -> tuple[Any, dict]:
         version_dir = self._local._version_dir(version_id)
-        self._get_file(f"versions/{version_id}/ensemble.pkl", version_dir / "ensemble.pkl")
+        self._get_file(
+            f"versions/{version_id}/ensemble.pkl", version_dir / "ensemble.pkl"
+        )
         self._get_file(f"versions/{version_id}/meta.json", version_dir / "meta.json")
         return self._local.load_ensemble(version_id)
 

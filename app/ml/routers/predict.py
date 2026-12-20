@@ -14,7 +14,9 @@ async def predict(req: PredictRequest, request: Request) -> PredictResponse:
         raise HTTPException(status_code=503, detail="Model not loaded yet")
     key = format_city_key(req.latitude, req.longitude)
     if not request.app.state.registry.has_models(key, req.daily + req.hourly):
-        raise HTTPException(status_code=503, detail="Requested weather model is not available")
+        raise HTTPException(
+            status_code=503, detail="Requested weather model is not available"
+        )
     try:
         return await asyncio.to_thread(predictor.predict, req)
     except Exception as e:

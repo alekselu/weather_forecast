@@ -46,7 +46,7 @@ scheduler = AsyncIOScheduler()
 async def _watch_model_versions() -> None:
     while True:
         try:
-            registry.set_retraining(trainer.is_running())
+            registry.set_retraining(await asyncio.to_thread(trainer.is_running))
             await registry.reload_active_from_store()
         except Exception:
             logger.exception("Model version watcher failed")
@@ -264,7 +264,9 @@ async def get_forecast(
             detail = "Model is unavailable and training could not be scheduled."
         raise HTTPException(status_code=503, detail=detail)
     try:
-        payload: ForecastPayload = await asyncio.to_thread(ml_client.sync_predict, predict_request, req)
+        payload: ForecastPayload = await asyncio.to_thread(
+            ml_client.sync_predict, predict_request, req
+        )
     except HTTPException:
         raise
     except httpx.HTTPStatusError as e:

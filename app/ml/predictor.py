@@ -1,4 +1,5 @@
 """Orchestration of predict-flow: data -> ForecasterGate -> Response."""
+
 from datetime import date, timedelta
 import pandas as pd
 from app.db.session import get_db_connections
@@ -67,16 +68,18 @@ class Predictor:
         return df
 
     def _build_hourly_features(self, lat, lon, dates) -> pd.DataFrame:
-        hours = pd.date_range(
-            pd.Timestamp(dates[0]), periods=len(dates) * 24, freq="h"
-        )
+        hours = pd.date_range(pd.Timestamp(dates[0]), periods=len(dates) * 24, freq="h")
         return pd.DataFrame({"datetime": hours, "lat": lat, "lon": lon})
 
     def _load_history(self, lat, lon, target) -> tuple[pd.DataFrame, pd.Series]:
-        return self._load_observations(lat, lon, target, WeatherDaily, "date", DAILY_PARAMS)
+        return self._load_observations(
+            lat, lon, target, WeatherDaily, "date", DAILY_PARAMS
+        )
 
     def _load_history_hourly(self, lat, lon, target) -> tuple[pd.DataFrame, pd.Series]:
-        return self._load_observations(lat, lon, target, WeatherHourly, "datetime", HOURLY_PARAMS)
+        return self._load_observations(
+            lat, lon, target, WeatherHourly, "datetime", HOURLY_PARAMS
+        )
 
     @staticmethod
     def _load_observations(lat, lon, target, table, time_field, targets):
@@ -89,8 +92,10 @@ class Predictor:
         distance = func.abs(City.latitude - lat) + func.abs(City.longitude - lon)
         city_id = (
             select(City.id)
-            .where(func.abs(City.latitude - lat) < 0.00001,
-                   func.abs(City.longitude - lon) < 0.00001)
+            .where(
+                func.abs(City.latitude - lat) < 0.00001,
+                func.abs(City.longitude - lon) < 0.00001,
+            )
             .order_by(distance, City.id)
             .limit(1)
             .scalar_subquery()

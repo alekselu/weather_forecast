@@ -42,7 +42,9 @@ class TrainingRun(Base):
         Index("ix_training_runs_status", "status"),
         Index("ix_training_runs_scope_city", "scope", "city_id"),
         Index(
-            "uq_training_runs_single_active", text("(1)"), unique=True,
+            "uq_training_runs_single_active",
+            text("(1)"),
+            unique=True,
             postgresql_where=text("status IN ('pending','running','aggregating')"),
             sqlite_where=text("status IN ('pending','running','aggregating')"),
         ),
@@ -98,7 +100,9 @@ class ModelVersion(Base):
 
     __table_args__ = (
         Index(
-            "uq_model_versions_active", "is_active", unique=True,
+            "uq_model_versions_active",
+            "is_active",
+            unique=True,
             postgresql_where=text("is_active = true"),
             sqlite_where=text("is_active = 1"),
         ),

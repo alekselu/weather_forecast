@@ -1,4 +1,5 @@
 """Background retraining + atomic model swap."""
+
 import asyncio
 import logging
 import datetime
@@ -45,7 +46,9 @@ class Trainer:
         self._registry.set_retraining(active)
         return active
 
-    async def reserve(self, trigger: str = "manual", scope: str = "full", city_id: int | None = None) -> dict:
+    async def reserve(
+        self, trigger: str = "manual", scope: str = "full", city_id: int | None = None
+    ) -> dict:
         return await asyncio.to_thread(
             lambda: TrainingCoordinator().start_run(
                 trigger=trigger, scope=scope, city_id=city_id, execute=False
@@ -66,7 +69,9 @@ class Trainer:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def run(self, trigger: str = "manual", scope: str = "full", city_id: int | None = None) -> dict:
+    async def run(
+        self, trigger: str = "manual", scope: str = "full", city_id: int | None = None
+    ) -> dict:
         """Launched by planner, POST /retrain, bootstrap or city onboarding."""
         started = await self._registry.begin_retraining()
         if not started:
@@ -92,7 +97,9 @@ class Trainer:
                 return result
             loaded = await self._registry.reload_active_from_store()
             if not loaded:
-                raise RuntimeError("Training finished but active model could not be loaded")
+                raise RuntimeError(
+                    "Training finished but active model could not be loaded"
+                )
             async with self._registry._lock:
                 self._registry._retraining = False
             logger.info("Retraining complete. Result: %s", result)

@@ -114,13 +114,16 @@ class CityService:
         necessary_params = RequiredRequestParams(coords=place.coords)
         hourly_start = max(
             time_params.start_date,
-            time_params.end_date - timedelta(days=settings.TRAINING_HOURLY_HISTORY_DAYS - 1),
+            time_params.end_date
+            - timedelta(days=settings.TRAINING_HOURLY_HISTORY_DAYS - 1),
         )
         requests = [
             Request(necessary_params, time_params, [TimePeriod.DAILY]),
             Request(
                 necessary_params,
-                TimeRequestParams(start_date=hourly_start, end_date=time_params.end_date),
+                TimeRequestParams(
+                    start_date=hourly_start, end_date=time_params.end_date
+                ),
                 [TimePeriod.HOURLY],
             ),
         ]

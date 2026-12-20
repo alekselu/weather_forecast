@@ -121,7 +121,8 @@ services:
   cron:
     build:
       context: .
-      dockerfile: docker/cron/Dockerfile
+      dockerfile: Dockerfile
+      target: cron
     container_name: cron_app
     restart: always
     depends_on:

@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Request, Response
 from app.schemas.forecast import HealthResponse
 
@@ -11,7 +13,7 @@ async def health(request: Request) -> HealthResponse:
         status="ok" if reg.is_ready() else "no_model",
         model_loaded=reg.is_ready(),
         model_version=reg.version,
-        retraining_now=request.app.state.trainer.is_running(),
+        retraining_now=await asyncio.to_thread(request.app.state.trainer.is_running),
     )
 
 

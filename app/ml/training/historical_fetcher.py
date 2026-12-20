@@ -40,7 +40,9 @@ class HistoricalFetcher:
         except ValueError:
             return False
 
-    async def ensure_city_history(self, name: str, country_code: str = "ru") -> Coordinates:
+    async def ensure_city_history(
+        self, name: str, country_code: str = "ru"
+    ) -> Coordinates:
         city = City(name=name, country_code=country_code)
         if self.city_in_db(name):
             data = self._db.check_city_existence(city)

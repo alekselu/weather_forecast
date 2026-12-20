@@ -1,4 +1,5 @@
 """Tests for distributed training coordination, versioning and rollback."""
+
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
@@ -42,7 +43,9 @@ def sqlite_env(tmp_path, monkeypatch):
     Base.metadata.create_all(engine)
     conn = ConnectionParams(db_url=url, engine=engine)
     monkeypatch.setattr("app.db.session.db_connections", conn)
-    monkeypatch.setattr("app.ml.training.training_registry.get_db_connections", lambda: conn)
+    monkeypatch.setattr(
+        "app.ml.training.training_registry.get_db_connections", lambda: conn
+    )
     monkeypatch.setattr("app.ml.training.city_trainer.get_db_connections", lambda: conn)
     store = LocalArtifactStore(tmp_path / "models")
     with conn.session_scope() as session:
@@ -51,11 +54,21 @@ def sqlite_env(tmp_path, monkeypatch):
         session.flush()
         for city_id in (1, 2):
             for day in range(16):
-                session.add(WeatherDaily(city_id=city_id, date=date(2025, 1, 1) + timedelta(days=day),
-                                         **{target: float(day) for target in DAILY_PARAMS}))
+                session.add(
+                    WeatherDaily(
+                        city_id=city_id,
+                        date=date(2025, 1, 1) + timedelta(days=day),
+                        **{target: float(day) for target in DAILY_PARAMS},
+                    )
+                )
             for hour in range(48):
-                session.add(WeatherHourly(city_id=city_id, datetime=datetime(2025, 1, 1) + timedelta(hours=hour),
-                                          **{target: float(hour % 24) for target in HOURLY_PARAMS}))
+                session.add(
+                    WeatherHourly(
+                        city_id=city_id,
+                        datetime=datetime(2025, 1, 1) + timedelta(hours=hour),
+                        **{target: float(hour % 24) for target in HOURLY_PARAMS},
+                    )
+                )
     return conn, store, tmp_path
 
 
@@ -111,13 +124,17 @@ def test_merge_city_models_keeps_other_cities(sqlite_env):
     first = ForecasterGate()
     first.register_model("temperature_2m_mean", DummyModel("alpha"), city="59.57,30.19")
     first.register_model("temperature_2m_mean", DummyModel("beta"), city="55.75,37.62")
-    store.put_ensemble("v1", first, {"cities": ["59.57000,30.19000", "55.75000,37.62000"]})
+    store.put_ensemble(
+        "v1", first, {"cities": ["59.57000,30.19000", "55.75000,37.62000"]}
+    )
 
     registry = TrainingRegistry()
     registry.publish_version("v1", "uri", "abc", {}, None)
 
     merged = first.clone()
-    merged.register_model("temperature_2m_mean", DummyModel("alpha-new"), city="59.57,30.19")
+    merged.register_model(
+        "temperature_2m_mean", DummyModel("alpha-new"), city="59.57,30.19"
+    )
     assert merged.has_city("55.75,37.62")
     assert merged.has_city("59.57,30.19")
 
@@ -131,7 +148,9 @@ def test_failed_publish_keeps_previous_active(sqlite_env):
     registry.publish_version("v1", uri, checksum, {}, None)
 
     coordinator = TrainingCoordinator(registry=registry, store=store)
-    with patch.object(store, "validate_ensemble", side_effect=ValueError("bad artifact")):
+    with patch.object(
+        store, "validate_ensemble", side_effect=ValueError("bad artifact")
+    ):
         with pytest.raises(ValueError):
             coordinator._publish(1, [])
     active = registry.get_active_version()
@@ -183,7 +202,7 @@ def test_partial_run_does_not_publish(sqlite_env):
     registry.fail_task(tasks[1].id, "boom", max_attempts=1)
 
     coordinator = TrainingCoordinator(registry=registry, store=store)
-    with patch('app.ml.training.coordinator.get_training_backend'):
+    with patch("app.ml.training.coordinator.get_training_backend"):
         with pytest.raises(RuntimeError):
             coordinator.execute_run(run.id)
     assert registry.get_active_version().version_id == "v1"
@@ -200,7 +219,9 @@ def test_atomic_local_write(tmp_path):
     store = LocalArtifactStore(tmp_path)
     ensemble = ForecasterGate()
     ensemble.register_model("temperature_2m_mean", DummyModel(), city="59.57,30.19")
-    uri, checksum = store.put_ensemble("v-test", ensemble, {"cities": ["59.57000,30.19000"]})
+    uri, checksum = store.put_ensemble(
+        "v-test", ensemble, {"cities": ["59.57000,30.19000"]}
+    )
     assert Path(uri).exists()
     meta = store.validate_ensemble("v-test")
     assert meta["checksum"] == checksum
@@ -219,39 +240,82 @@ def test_real_hourly_training_and_prediction(sqlite_env, monkeypatch):
     ensemble.register_model(payload["target"], payload["model"], payload["city_key"])
     registry = ModelRegistry()
     registry._active = ensemble
-    result = Predictor(registry).predict(PredictRequest(
-        latitude=59.57, longitude=30.19, start_date=date(2025, 1, 3),
-        end_date=date(2025, 1, 4), hourly=["temperature_2m"], daily=[],
-    ))
+    result = Predictor(registry).predict(
+        PredictRequest(
+            latitude=59.57,
+            longitude=30.19,
+            start_date=date(2025, 1, 3),
+            end_date=date(2025, 1, 4),
+            hourly=["temperature_2m"],
+            daily=[],
+        )
+    )
     assert len(result.hourly["temperature_2m"]) == 48
     assert all(value == value for value in result.hourly["temperature_2m"])
+    later = Predictor(registry).predict(
+        PredictRequest(
+            latitude=59.57,
+            longitude=30.19,
+            start_date=date(2025, 1, 4),
+            end_date=date(2025, 1, 4),
+            hourly=["temperature_2m"],
+            daily=[],
+        )
+    )
+    assert later.hourly["temperature_2m"] == result.hourly["temperature_2m"][24:]
 
 
 def test_hourly_ingestion_upserts_without_losing_time(sqlite_env, monkeypatch):
     from app.db.utils import ApiDbProxy
-    from app.router.messages.messages import PlacedResponseData, ResponseData, ResponseParams, ResponseSpecificParams
+    from app.router.messages.messages import (
+        PlacedResponseData,
+        ResponseData,
+        ResponseParams,
+        ResponseSpecificParams,
+    )
     from app.utils.structures import City as PlaceCity, Coordinates
 
     conn, _, _ = sqlite_env
     monkeypatch.setattr(ApiDbProxy, "connection", conn)
     response = PlacedResponseData(
         coords=Coordinates(59.57, 30.19),
-        data=ResponseData(data=[
-            ResponseParams(ResponseSpecificParams("2025-01-03T01:00"), HourlyDataParams(temperature_2m=1.5)),
-            ResponseParams(ResponseSpecificParams("2025-01-03T02:00"), HourlyDataParams(temperature_2m=2.5)),
-            ResponseParams(ResponseSpecificParams("2025-01-03"), DailyDataParams(temperature_2m_mean=9.0)),
-        ]),
+        data=ResponseData(
+            data=[
+                ResponseParams(
+                    ResponseSpecificParams("2025-01-03T01:00"),
+                    HourlyDataParams(temperature_2m=1.5),
+                ),
+                ResponseParams(
+                    ResponseSpecificParams("2025-01-03T02:00"),
+                    HourlyDataParams(temperature_2m=2.5),
+                ),
+                ResponseParams(
+                    ResponseSpecificParams("2025-01-03"),
+                    DailyDataParams(temperature_2m_mean=9.0),
+                ),
+            ]
+        ),
     )
     proxy = ApiDbProxy()
     proxy.insert_into_table(PlaceCity("Alpha"), response)
     proxy.insert_into_table(PlaceCity("Alpha"), response)
     with conn.get_session() as session:
-        hourly = session.query(WeatherHourly).filter(
-            WeatherHourly.city_id == 1, WeatherHourly.datetime >= datetime(2025, 1, 3)
-        ).order_by(WeatherHourly.datetime).all()
+        hourly = (
+            session.query(WeatherHourly)
+            .filter(
+                WeatherHourly.city_id == 1,
+                WeatherHourly.datetime >= datetime(2025, 1, 3),
+            )
+            .order_by(WeatherHourly.datetime)
+            .all()
+        )
         assert [row.datetime.hour for row in hourly] == [1, 2]
         assert [row.temperature_2m for row in hourly] == [1.5, 2.5]
-        daily = session.query(WeatherDaily).filter_by(city_id=1, date=date(2025, 1, 3)).one()
+        daily = (
+            session.query(WeatherDaily)
+            .filter_by(city_id=1, date=date(2025, 1, 3))
+            .one()
+        )
         assert daily.temperature_2m_mean == 9.0
 
 
@@ -274,7 +338,12 @@ def test_task_claim_and_retry_are_exclusive(sqlite_env):
     run = registry.create_run("full", "test", 2)
     task = registry.create_tasks(run.id, registry.list_cities()[:1])[0]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda worker: TrainingRegistry().claim_task(task.id, worker, 2), ["a", "b"]))
+        results = list(
+            pool.map(
+                lambda worker: TrainingRegistry().claim_task(task.id, worker, 2),
+                ["a", "b"],
+            )
+        )
     assert sum(result is not None for result in results) == 1
     registry.reset_stale_running_tasks(run.id, 2)
     attempt = registry.claim_task(task.id, "retry", 2)
@@ -302,7 +371,10 @@ def test_k8s_job_spreads_across_hosts(sqlite_env, monkeypatch):
     assert spec.completion_mode == "Indexed"
     assert spec.parallelism == 2
     assert spec.backoff_limit_per_index == 0
-    assert spec.template.spec.topology_spread_constraints[0].topology_key == "kubernetes.io/hostname"
+    assert (
+        spec.template.spec.topology_spread_constraints[0].topology_key
+        == "kubernetes.io/hostname"
+    )
 
 
 def test_recovery_attaches_to_existing_k8s_job(sqlite_env, monkeypatch):
@@ -327,3 +399,44 @@ def test_recovery_attaches_to_existing_k8s_job(sqlite_env, monkeypatch):
         wait.assert_called_once()
     batch.create_namespaced_job.assert_not_called()
     assert registry.list_tasks(run.id, statuses=("running",))[0].id == tasks[0].id
+
+
+@pytest.mark.asyncio
+async def test_real_run_publishes_daily_and_hourly_to_both_replicas(
+    sqlite_env, monkeypatch
+):
+    from app.ml.registry import ModelRegistry
+
+    conn, store, _ = sqlite_env
+    monkeypatch.setattr(
+        "app.ml.storage.artifact_store.get_artifact_store", lambda: store
+    )
+    registry = TrainingRegistry()
+    run = registry.create_run("full", "test", 1)
+    with conn.session_scope() as session:
+        session.add_all(
+            [
+                TrainingTask(
+                    run_id=run.id,
+                    city_id=1,
+                    target="temperature_2m_mean",
+                    granularity="daily",
+                ),
+                TrainingTask(
+                    run_id=run.id,
+                    city_id=1,
+                    target="temperature_2m",
+                    granularity="hourly",
+                ),
+            ]
+        )
+    TrainingCoordinator(registry, store).execute_run(run.id)
+    finished = registry.get_run(run.id)
+    active = registry.get_active_version()
+    assert finished.status == "succeeded"
+    assert finished.version_id == active.version_id
+    key = format_city_key(59.57, 30.19)
+    for replica in (ModelRegistry(), ModelRegistry()):
+        assert await replica.reload_active_from_store()
+        assert replica.version == active.version_id
+        assert replica.has_models(key, ["temperature_2m_mean", "temperature_2m"])

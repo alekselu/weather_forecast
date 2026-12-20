@@ -20,7 +20,9 @@ class Settings(BaseSettings):
     ARTIFACT_BACKEND: str = "local"
     TRAINING_HOURLY_HISTORY_DAYS: int = Field(90, ge=2)
     TRAINING_PARALLELISM: int = Field(2, ge=1)
-    TRAINING_SPREAD_POLICY: Literal["ScheduleAnyway", "DoNotSchedule"] = "ScheduleAnyway"
+    TRAINING_SPREAD_POLICY: Literal["ScheduleAnyway", "DoNotSchedule"] = (
+        "ScheduleAnyway"
+    )
     TRAINING_CPU_REQUEST: str = "500m"
     TRAINING_CPU_LIMIT: str = "1"
     TRAINING_MEMORY_REQUEST: str = "384Mi"

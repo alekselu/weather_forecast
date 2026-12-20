@@ -48,7 +48,9 @@ async def _process_request(
     time_params: TimeRequestParams,
     db_proxy: ApiDbProxy,
 ) -> PlacedResponseData:
-    request = Request(necessary_params, time_params, [TimePeriod.DAILY, TimePeriod.HOURLY])
+    request = Request(
+        necessary_params, time_params, [TimePeriod.DAILY, TimePeriod.HOURLY]
+    )
     _verify_request(request, db_proxy)
     response: PlacedResponseData = await router.send_request(request)
     logger.debug(response.data)
@@ -93,4 +95,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-

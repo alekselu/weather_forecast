@@ -16,7 +16,9 @@ async def _ingest_and_train_city(service: CityService, city: City, coords) -> No
         from app.main import trainer
 
         db_city = ApiDbProxy().check_city_existence(city)
-        result = await trainer.reserve(trigger="cities", scope="city", city_id=db_city.id)
+        result = await trainer.reserve(
+            trigger="cities", scope="city", city_id=db_city.id
+        )
         if result["status"] == "started":
             await trainer.execute_reserved(result["run_id"])
         else:
@@ -31,6 +33,7 @@ async def _ingest_and_train_city(service: CityService, city: City, coords) -> No
 
 
 # ── Schemas ──────────────────────────────────────────────────────────────────
+
 
 class AddCityRequest(BaseModel):
     name: str = Field(..., example="Москва")
@@ -47,6 +50,7 @@ class AddCityResponse(BaseModel):
 
 # ── Dependencies ─────────────────────────────────────────────────────────────
 
+
 def get_db_proxy() -> ApiDbProxy:
     return ApiDbProxy()
 
@@ -56,6 +60,7 @@ def get_async_router() -> AsyncRouter:
 
 
 # ── Endpoint ──────────────────────────────────────────────────────────────────
+
 
 @router.post(
     "",
@@ -109,4 +114,3 @@ async def add_city(
         longitude=coords.longitude,
         message="City added. Historical data ingestion started in background.",
     )
-
