@@ -2,6 +2,19 @@
 
 Сервис прогноза погоды: FastAPI, PostgreSQL, SARIMAX, React. Локально запускается через Docker Compose. Для OpenStack есть single-click развёртывание в Kubernetes (k0s) через Terraform и Ansible.
 
+Коллеге для проверки стенда и повторного запуска: [`docs/colleague-run.md`](docs/colleague-run.md).
+
+## Запуск для проверки
+
+Краткий порядок для коллеги:
+
+1. Подключить OpenVPN и проверить Keystone.
+2. Для уже поднятого стенда открыть `http://192.168.24.155:30080/weather-forecast/` и `/ready`. Если internal IP недоступен, использовать SSH jump.
+3. Для локальной разработки: `docker compose up --build`.
+4. Для нового OpenStack-развёртывания: `./deploy.sh deploy` или `.\deploy.ps1 -Command deploy`.
+
+Полный текст: [`docs/colleague-run.md`](docs/colleague-run.md).
+
 ## Локальный запуск
 
 ```bash
