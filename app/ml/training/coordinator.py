@@ -120,6 +120,7 @@ class TrainingCoordinator:
         maes: list[float] = []
         cities = set()
         targets = set()
+        algorithms = set()
         for task in tasks:
             payload = self.store.get_task_artifact(task.artifact_uri)
             if (
@@ -137,6 +138,7 @@ class TrainingCoordinator:
             )
             cities.add(payload["city_key"])
             targets.add(payload["target"])
+            algorithms.add(payload.get("model_type", "sarimax"))
             mae = (payload.get("metrics") or {}).get("mae")
             if mae is not None:
                 maes.append(float(mae))
@@ -151,6 +153,7 @@ class TrainingCoordinator:
             "tasks": len(tasks),
             "cities": sorted(cities),
             "targets": sorted(targets),
+            "algorithms": sorted(algorithms),
         }
         meta = {
             "version": version_id,

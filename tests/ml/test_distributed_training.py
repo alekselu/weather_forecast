@@ -440,3 +440,57 @@ async def test_real_run_publishes_daily_and_hourly_to_both_replicas(
         assert await replica.reload_active_from_store()
         assert replica.version == active.version_id
         assert replica.has_models(key, ["temperature_2m_mean", "temperature_2m"])
+
+
+def test_run_uses_persisted_xgboost_algorithm(sqlite_env, monkeypatch):
+    from app.config import settings
+    from app.ml.models.xgb_forecaster import XGBForecaster
+    from app.ml.predictor import Predictor
+    from app.ml.registry import ModelRegistry
+    from app.schemas.forecast import PredictRequest
+
+    conn, store, _ = sqlite_env
+    monkeypatch.setattr("app.ml.predictor.get_db_connections", lambda: conn)
+    monkeypatch.setattr(settings, "TRAINING_ALGORITHM", "xgboost")
+    registry = TrainingRegistry()
+    run = registry.create_run("full", "test", 1)
+    monkeypatch.setattr(settings, "TRAINING_ALGORITHM", "sarimax")
+
+    with conn.session_scope() as session:
+        session.add(
+            TrainingTask(
+                run_id=run.id,
+                city_id=1,
+                target="temperature_2m",
+                granularity="hourly",
+            )
+        )
+    TrainingCoordinator(registry, store).execute_run(run.id)
+    active = registry.get_active_version()
+    ensemble, _ = store.load_ensemble(active.version_id)
+    key = format_city_key(59.57, 30.19)
+    assert registry.get_run(run.id).model_type == "xgboost"
+    assert isinstance(ensemble.models["temperature_2m"][key], XGBForecaster)
+    instance = ModelRegistry()
+    instance._active = ensemble
+    result = Predictor(instance).predict(
+        PredictRequest(
+            latitude=59.57,
+            longitude=30.19,
+            start_date=date(2025, 1, 3),
+            end_date=date(2025, 1, 3),
+            hourly=["temperature_2m"],
+            daily=[],
+        )
+    )
+    assert len(result.hourly["temperature_2m"]) == 24
+
+
+def test_distributed_sarimax_optuna_tuning(sqlite_env):
+    from app.ml.training.city_trainer import train_city_target
+
+    payload = train_city_target(1, "temperature_2m", "hourly", tuning_trials=1)
+    params = payload["metrics"]["best_params"]
+    assert params is not None
+    assert payload["model"].order == (params["p"], params["d"], params["q"])
+    assert payload["metrics"]["tuning_trials"] == 1

@@ -28,6 +28,10 @@ class TrainingRun(Base):
     city_id = Column(Integer, ForeignKey("city.id"), nullable=True)
     status = Column(String(32), nullable=False, default="pending")
     parallelism = Column(Integer, nullable=False, default=1)
+    model_type = Column(
+        String(16), nullable=False, default="sarimax", server_default="sarimax"
+    )
+    tuning_trials = Column(Integer, nullable=False, default=0, server_default=text("0"))
     trigger = Column(String(32), nullable=False, default="manual")
     error = Column(Text, nullable=True)
     version_id = Column(String(64), nullable=True)

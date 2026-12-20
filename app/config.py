@@ -18,6 +18,8 @@ class Settings(BaseSettings):
 
     TRAINING_BACKEND: str = "local"
     ARTIFACT_BACKEND: str = "local"
+    TRAINING_ALGORITHM: Literal["sarimax", "xgboost"] = "sarimax"
+    TRAINING_TUNING_TRIALS: int = Field(0, ge=0)
     TRAINING_HOURLY_HISTORY_DAYS: int = Field(90, ge=2)
     TRAINING_PARALLELISM: int = Field(2, ge=1)
     TRAINING_SPREAD_POLICY: Literal["ScheduleAnyway", "DoNotSchedule"] = (

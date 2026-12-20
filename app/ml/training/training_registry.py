@@ -11,6 +11,7 @@ from typing import Iterable
 from sqlalchemy import distinct, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 
+from app.config import settings
 from app.db.models.city import City
 from app.db.models.training import (
     ACTIVE_RUN_STATUSES,
@@ -19,7 +20,11 @@ from app.db.models.training import (
     TrainingTask,
 )
 from app.db.session import get_db_connections
-from app.ml.training.city_trainer import TRAINING_SOURCES, training_conditions
+from app.ml.training.city_trainer import (
+    TRAINING_SOURCES,
+    training_conditions,
+    minimum_training_rows,
+)
 
 _LOCAL_EXECUTION_LOCK = threading.Lock()
 
@@ -92,6 +97,8 @@ class TrainingRegistry:
                 city_id=city_id,
                 status="pending",
                 parallelism=parallelism,
+                model_type=settings.TRAINING_ALGORITHM,
+                tuning_trials=settings.TRAINING_TUNING_TRIALS,
                 trigger=trigger,
                 created_at=datetime.utcnow(),
             )
@@ -173,9 +180,15 @@ class TrainingRegistry:
         created: list[TrainingTask] = []
         granularities = (granularity,) if granularity else tuple(TRAINING_SOURCES)
         with self._conn.session_scope() as session:
+            run = session.get(TrainingRun, run_id)
+            if run is None:
+                raise ValueError(f"Unknown run {run_id}")
             for city in cities:
                 for period in granularities:
-                    table, timestamp, targets, minimum = TRAINING_SOURCES[period]
+                    table, timestamp, targets, _ = TRAINING_SOURCES[period]
+                    minimum = minimum_training_rows(
+                        period, run.model_type, run.tuning_trials
+                    )
                     conditions = training_conditions(session, city.id, period)
                     for target in sorted(targets):
                         column = getattr(table, target)
@@ -224,6 +237,11 @@ class TrainingRegistry:
                     TrainingTask.id == task_id,
                     TrainingTask.status == "pending",
                     TrainingTask.attempt < max_attempts,
+                    TrainingTask.run_id.in_(
+                        select(TrainingRun.id).where(
+                            TrainingRun.status.in_(("pending", "running"))
+                        )
+                    ),
                 )
                 .values(
                     status="running",

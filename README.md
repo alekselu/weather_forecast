@@ -159,6 +159,8 @@ WORKERS=3 ./deploy.sh scale
 | `TRAINING_BACKEND` | `local` или `k8s` |
 | `ARTIFACT_BACKEND` | `local` или `minio` |
 | `TRAINING_PARALLELISM` | число одновременных training tasks |
+| `TRAINING_ALGORITHM` | sarimax (по умолчанию) или xgboost |
+| `TRAINING_TUNING_TRIALS` | число Optuna trials на задачу; 0 отключает подбор |
 | `TRAINING_HOURLY_HISTORY_DAYS` | часовая история, по умолчанию 90 дней |
 | `TRAINING_SPREAD_POLICY` | ScheduleAnyway или DoNotSchedule |
 | `TRAINING_CPU_REQUEST/LIMIT`, `TRAINING_MEMORY_REQUEST/LIMIT` | ресурсы training pod |
@@ -194,3 +196,5 @@ pytest -m "not integration"
 ```
 
 Новые сценарии распределённого обучения: `tests/ml/test_distributed_training.py`.
+
+Выбор алгоритма и число trials фиксируются в PostgreSQL при создании run. Для XGBoost требуется как минимум 32 наблюдения на временной ряд (при подборе гиперпараметров минимум 128). Для SARIMAX с подбором требуется не менее 30. Каждая задача обучает указанную модель независимо; после изменения конфигурации запустите переобучение. Образы Linux используют CPU-вариант XGBoost. [Руководство XGBoost](https://xgboost.readthedocs.io/en/stable/install.html).

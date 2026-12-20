@@ -28,11 +28,14 @@ def execute_one_task(
     if task is None:
         return registry.task_succeeded(task_id)
     try:
+        run = registry.get_run(task.run_id)
         result = train_task(
             {
                 "city_id": task.city_id,
                 "target": task.target,
                 "granularity": task.granularity,
+                "model_type": run.model_type,
+                "tuning_trials": run.tuning_trials,
             }
         )
         uri = store.put_task_artifact(
