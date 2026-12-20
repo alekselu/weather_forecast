@@ -284,4 +284,3 @@ async def get_forecast(
         coords=str(coords),
         payload=payload,
     )
-

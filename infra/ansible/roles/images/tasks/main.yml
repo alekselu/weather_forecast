@@ -1,0 +1,50 @@
+---
+- name: Ensure image directory on all nodes
+  ansible.builtin.file:
+    path: /opt/weather-forecast/images
+    state: directory
+    mode: "0755"
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['k0s_cluster'] }}"
+
+- name: Require local image archives
+  ansible.builtin.assert:
+    that:
+      - lookup('fileglob', playbook_dir + '/../../.deploy/images/*.tar', wantlist=True) | length > 0
+    fail_msg: "No image archives in .deploy/images. Build them with Docker before deploy."
+  run_once: true
+
+- name: Copy application image archives to every node
+  ansible.builtin.copy:
+    src: "{{ item.1 }}"
+    dest: /opt/weather-forecast/images/
+    mode: "0644"
+  loop: "{{ groups['k0s_cluster'] | product(lookup('fileglob', playbook_dir + '/../../.deploy/images/*.tar', wantlist=True)) | list }}"
+  delegate_to: "{{ item.0 }}"
+
+- name: Import images into containerd on every node
+  ansible.builtin.shell: |
+    shopt -s nullglob
+    for image in /opt/weather-forecast/images/*.tar; do
+      k0s ctr images import "$image"
+    done
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['k0s_cluster'] }}"
+
+- name: Calculate application image revisions on the Ansible controller
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../../.deploy/images/{{ item }}.tar"
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  become: false
+  loop:
+    - weather-forecast-api
+    - weather-forecast-frontend
+  register: image_archives
+
+- name: Store image revision digests for rollout
+  ansible.builtin.set_fact:
+    api_image_revision: "{{ image_archives.results[0].stat.checksum }}"
+    frontend_image_revision: "{{ image_archives.results[1].stat.checksum }}"

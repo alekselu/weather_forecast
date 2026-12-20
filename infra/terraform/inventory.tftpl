@@ -9,9 +9,3 @@ ${worker.name} ansible_host=${worker.ip} ansible_user=ubuntu
 [k0s_cluster:children]
 control
 workers
-
-[workers:vars]
-ansible_ssh_common_args=-o ProxyJump=ubuntu@${control_ip} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes
-
-[control:vars]
-ansible_ssh_common_args=-o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes

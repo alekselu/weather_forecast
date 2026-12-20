@@ -30,3 +30,15 @@
     path: /opt/weather-forecast
     state: directory
     mode: "0755"
+
+- name: Create k0s airgap image directory
+  ansible.builtin.file:
+    path: /var/lib/k0s/images
+    state: directory
+    mode: "0755"
+
+- name: Deliver system images before starting k0s
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../.deploy/k0s-images.tar"
+    dest: /var/lib/k0s/images/weather-forecast-core.tar
+    mode: "0644"

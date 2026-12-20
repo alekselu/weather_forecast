@@ -3,31 +3,50 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
-
 COMMAND="${1:-deploy}"
 WORKER_COUNT="${WORKERS:-2}"
 TF_DIR="$ROOT/infra/terraform"
 ANSIBLE_DIR="$ROOT/infra/ansible"
 DEPLOY_DIR="$ROOT/.deploy"
-CLOUD_ENV_DEFAULT="$ROOT/../cloud_project/.env"
+TOOLS_HOME="${WEATHER_TOOLS_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/weather-forecast-tools}"
+export PATH="$TOOLS_HOME/bin:$PATH"
+CLOUD_ENV_DEFAULT="$ROOT/../cloud-project/.env"
+if [[ ! -f "$CLOUD_ENV_DEFAULT" && -f "$ROOT/../cloud_project/.env" ]]; then
+  CLOUD_ENV_DEFAULT="$ROOT/../cloud_project/.env"
+fi
 
 log() { printf '[deploy] %s\n' "$*"; }
 die() { printf '[deploy] ERROR: %s\n' "$*" >&2; exit 1; }
+need_cmd() { command -v "$1" >/dev/null 2>&1 || die "Required tool is missing: $1"; }
+
+normalize_path() {
+  local path="$1"
+  if [[ "$path" =~ ^[A-Za-z]: ]] && command -v wslpath >/dev/null 2>&1; then
+    wslpath -a "$path"
+  else
+    printf '%s\n' "$path"
+  fi
+}
 
 load_env_file() {
   local file="$1"
   [[ -f "$file" ]] || return 0
   set -a
-  # shellcheck disable=SC1090
-  source "$file"
+  source <(sed 's/\r$//' "$file")
   set +a
 }
 
 resolve_credentials() {
-  load_env_file "$CLOUD_ENV_DEFAULT"
-  load_env_file "${CLOUD_PROJECT_ENV:-}"
+  # Read project settings to discover an explicit reference .env, then
+  # reapply project settings so local values take precedence.
   load_env_file "$ROOT/.env"
-
+  local cloud_env reference_key
+  cloud_env="$(normalize_path "${CLOUD_PROJECT_ENV:-$CLOUD_ENV_DEFAULT}")"
+  if [[ -n "${CLOUD_PROJECT_ENV:-}" && ! -f "$cloud_env" ]]; then
+    die "CLOUD_PROJECT_ENV does not exist: $cloud_env"
+  fi
+  load_env_file "$cloud_env"
+  load_env_file "$ROOT/.env"
   export OS_AUTH_URL="${OS_AUTH_URL:-}"
   export OS_USERNAME="${OS_USERNAME:-}"
   export OS_PASSWORD="${OS_PASSWORD:-}"
@@ -36,40 +55,34 @@ resolve_credentials() {
   export OS_INTERFACE="${OS_INTERFACE:-public}"
   export OS_IDENTITY_API_VERSION=3
 
-  if [[ -z "${OVPN_FILE:-}" ]]; then
-    if [[ -f "$ROOT/../cloud_project/student (2).ovpn" ]]; then
-      OVPN_FILE="$ROOT/../cloud_project/student (2).ovpn"
-    elif [[ -f "$ROOT/../cloud_project/student.ovpn" ]]; then
-      OVPN_FILE="$ROOT/../cloud_project/student.ovpn"
-    fi
-  fi
-
   if [[ -z "${SSH_KEY_PATH:-}" ]]; then
-    if [[ -n "${TRAIN_SSH_KEY_PATH:-}" && -f "${TRAIN_SSH_KEY_PATH}" ]]; then
-      SSH_KEY_PATH="$TRAIN_SSH_KEY_PATH"
+    reference_key="$(normalize_path "${TRAIN_SSH_KEY_PATH:-}")"
+    if [[ -n "$reference_key" && -f "$reference_key" ]]; then
+      SSH_KEY_PATH="$reference_key"
     elif [[ -f "$HOME/.ssh/id_ed25519" ]]; then
       SSH_KEY_PATH="$HOME/.ssh/id_ed25519"
     elif [[ -f "$HOME/.ssh/id_rsa" ]]; then
       SSH_KEY_PATH="$HOME/.ssh/id_rsa"
     fi
   fi
-  if [[ -z "${SSH_JUMP_HOST:-}" && -n "${TRAIN_SSH_HOST:-}" ]]; then
-    SSH_JUMP_HOST="$TRAIN_SSH_HOST"
+  SSH_KEY_PATH="$(normalize_path "${SSH_KEY_PATH:-}")"
+  if [[ "${USE_REFERENCE_JUMP:-false}" == "true" ]]; then
+    SSH_JUMP_HOST="${SSH_JUMP_HOST:-${TRAIN_SSH_HOST:-}}"
+    SSH_JUMP_USER="${SSH_JUMP_USER:-${TRAIN_SSH_USER:-ubuntu}}"
   fi
-  if [[ -z "${SSH_JUMP_USER:-}" && -n "${TRAIN_SSH_USER:-}" ]]; then
-    SSH_JUMP_USER="$TRAIN_SSH_USER"
-  fi
-}
-
-need_cmd() {
-  command -v "$1" >/dev/null 2>&1 || die "Required tool is missing: $1"
 }
 
 check_vpn_and_keystone() {
+  [[ -n "$OS_AUTH_URL" ]] || die "Set OS_AUTH_URL or CLOUD_PROJECT_ENV."
+  need_cmd curl
   log "Checking OpenStack Keystone reachability"
-  if ! curl -fsS -m 15 "${OS_AUTH_URL%/}" >/dev/null; then
-    die "Keystone is unreachable. Connect OpenVPN first (Windows client is more reliable than WSL)."
-  fi
+  curl -fsS -m 15 "${OS_AUTH_URL%/}" >/dev/null || die "Keystone is unreachable. Connect OpenVPN first."
+}
+
+check_tools() {
+  for tool in terraform ansible-playbook ssh ssh-keygen curl python3; do
+    need_cmd "$tool"
+  done
 }
 
 print_quota_summary() {
@@ -123,56 +136,82 @@ ensure_k0s_binary() {
   local dest="$DEPLOY_DIR/k0s"
   if [[ ! -x "$dest" ]]; then
     log "Downloading k0s binary for offline install"
-    curl -fsSL -o "$dest" "https://github.com/k0sproject/k0s/releases/download/v1.37.4+k0s.0/k0s-v1.37.4+k0s.0-amd64"
-    chmod +x "$dest"
+    curl -fsSL -o "$dest.tmp" "https://github.com/k0sproject/k0s/releases/download/v1.37.4+k0s.0/k0s-v1.37.4+k0s.0-amd64"
+    chmod +x "$dest.tmp"
+    mv "$dest.tmp" "$dest"
   fi
   export K0S_LOCAL_BINARY="$dest"
 }
 
-check_tools() {
-  need_cmd terraform
-  need_cmd ansible-playbook
-  need_cmd ssh
-  need_cmd curl
-  need_cmd python3
+prepare_k0s_bundle() {
+  local bundle="$DEPLOY_DIR/k0s-images.tar"
+  if [[ ! -s "$bundle" ]]; then
+    log "Preparing k0s system image bundle for nodes with restricted internet"
+    "$K0S_LOCAL_BINARY" airgap list-images --all | "$K0S_LOCAL_BINARY" airgap bundle-artifacts -o "$bundle.tmp"
+    mv "$bundle.tmp" "$bundle"
+  fi
 }
 
 ensure_ssh_pubkey() {
-  [[ -n "${SSH_KEY_PATH:-}" && -f "$SSH_KEY_PATH" ]] || die "SSH private key not found. Set SSH_KEY_PATH."
+  [[ -n "$SSH_KEY_PATH" && -f "$SSH_KEY_PATH" ]] || die "SSH private key not found. Set SSH_KEY_PATH."
+  # WSL-mounted Windows files may appear world-readable to Linux OpenSSH.
+  if [[ "$SSH_KEY_PATH" == /mnt/* ]]; then
+    local key_dir key_id
+    key_id="$(sha256sum "$SSH_KEY_PATH" | cut -d ' ' -f 1)"
+    key_dir="${XDG_CACHE_HOME:-$HOME/.cache}/weather-forecast/ssh/$key_id"
+    mkdir -p "$key_dir"
+    chmod 700 "$key_dir"
+    if [[ ! -f "$key_dir/id" ]]; then
+      install -m 600 "$SSH_KEY_PATH" "$key_dir/id"
+    fi
+    SSH_KEY_PATH="$key_dir/id"
+  fi
   if [[ ! -f "${SSH_KEY_PATH}.pub" ]]; then
     ssh-keygen -y -f "$SSH_KEY_PATH" > "${SSH_KEY_PATH}.pub"
   fi
 }
 
-terraform_apply() {
-  mkdir -p "$DEPLOY_DIR"
-  ensure_ssh_pubkey
-  terraform -chdir="$TF_DIR" init -input=false
-  local extra=()
-  extra+=(-var "worker_count=${WORKER_COUNT}")
-  extra+=(-var "ssh_public_key_path=${SSH_KEY_PATH}.pub")
-  if [[ -n "${OS_KEYPAIR_NAME:-}" ]]; then
-    extra+=(-var "keypair_name=${OS_KEYPAIR_NAME}")
-  fi
-  if [[ -n "${EXTERNAL_NETWORK_NAME:-}" ]]; then
-    extra+=(-var "external_network_name=${EXTERNAL_NETWORK_NAME}")
-  fi
-  if [[ -n "${REUSE_FLOATING_IP:-}" ]]; then
-    extra+=(-var "reuse_floating_ip=${REUSE_FLOATING_IP}")
-  fi
-  extra+=(-var "assign_floating_ip=${ASSIGN_FLOATING_IP:-false}")
-  extra+=(-var "image_name=${OS_IMAGE_NAME:-ubuntu-24.04}")
-  terraform -chdir="$TF_DIR" apply -input=false -auto-approve "${extra[@]}"
-  python3 "$ROOT/infra/openstack_allow_pod_cidrs.py"
+terraform_arguments() {
+  TF_ARGS=(-var "worker_count=$WORKER_COUNT" -var "ssh_public_key_path=${SSH_KEY_PATH}.pub")
+  [[ -z "${OS_KEYPAIR_NAME:-}" ]] || TF_ARGS+=(-var "keypair_name=$OS_KEYPAIR_NAME")
+  [[ -z "${EXTERNAL_NETWORK_NAME:-}" ]] || TF_ARGS+=(-var "external_network_name=$EXTERNAL_NETWORK_NAME")
+  [[ -z "${REUSE_FLOATING_IP:-}" ]] || TF_ARGS+=(-var "reuse_floating_ip=$REUSE_FLOATING_IP")
+  [[ -z "${ASSIGN_FLOATING_IP:-}" ]] || TF_ARGS+=(-var "assign_floating_ip=$ASSIGN_FLOATING_IP")
+  [[ -z "${OS_IMAGE_NAME:-}" ]] || TF_ARGS+=(-var "image_name=$OS_IMAGE_NAME")
+  [[ -z "${NAME_PREFIX:-}" ]] || TF_ARGS+=(-var "name_prefix=$NAME_PREFIX")
+}
+
+write_inventory() {
   terraform -chdir="$TF_DIR" output -raw ansible_inventory > "$ANSIBLE_DIR/inventory.ini"
+  local ssh_args="-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+  if [[ -n "${SSH_JUMP_HOST:-}" ]]; then
+    ssh_args="$ssh_args -o ProxyCommand='ssh -i $SSH_KEY_PATH -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -W %h:%p ${SSH_JUMP_USER:-ubuntu}@$SSH_JUMP_HOST'"
+  fi
   {
     echo
     echo "[all:vars]"
-    echo "ansible_ssh_private_key_file=${SSH_KEY_PATH}"
-    if [[ -n "${SSH_JUMP_HOST:-}" ]]; then
-      echo "ansible_ssh_common_args=-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ProxyCommand=\"ssh -i ${SSH_KEY_PATH} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -W %h:%p ${SSH_JUMP_USER:-ubuntu}@${SSH_JUMP_HOST}\""
-    fi
+    printf 'ansible_ssh_private_key_file="%s"\n' "$SSH_KEY_PATH"
+    printf 'ansible_ssh_common_args=%s\n' "$ssh_args"
   } >> "$ANSIBLE_DIR/inventory.ini"
+  if [[ -z "${SSH_JUMP_HOST:-}" ]]; then
+    local control_ip
+    control_ip="$(terraform -chdir="$TF_DIR" output -raw control_floating_ip || true)"
+    if [[ -n "$control_ip" ]]; then
+      {
+        echo
+        echo "[workers:vars]"
+        printf 'ansible_ssh_common_args=-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ProxyCommand=%s\n' "'ssh -i $SSH_KEY_PATH -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -W %h:%p ubuntu@$control_ip'"
+      } >> "$ANSIBLE_DIR/inventory.ini"
+    fi
+  fi
+}
+
+terraform_apply() {
+  ensure_ssh_pubkey
+  terraform_arguments
+  terraform -chdir="$TF_DIR" init -input=false
+  terraform -chdir="$TF_DIR" apply -input=false -auto-approve "${TF_ARGS[@]}"
+  write_inventory
 }
 
 build_and_save_images() {
@@ -199,14 +238,19 @@ build_and_save_images() {
       docker save registry.k8s.io/metrics-server/metrics-server:v0.9.2 -o "$DEPLOY_DIR/images/metrics-server.tar" || true
   else
     log "Docker is unavailable; expecting prebuilt archives in .deploy/images"
-    [[ -f "$DEPLOY_DIR/images/weather-forecast-api.tar" ]] || die "No Docker and no image archives"
+    for archive in weather-forecast-api.tar weather-forecast-frontend.tar postgres-15.tar minio.tar local-path-provisioner.tar busybox.tar; do
+      [[ -s "$DEPLOY_DIR/images/$archive" ]] || die "Missing image archive: $archive. Start Docker or supply the complete archive set."
+    done
   fi
 }
 
 run_ansible() {
-  export ANSIBLE_PRIVATE_KEY_FILE="$SSH_KEY_PATH"
+  ensure_ssh_pubkey
+  [[ -f "$ANSIBLE_DIR/inventory.ini" ]] || die "Ansible inventory missing."
+  export ANSIBLE_CONFIG="$ANSIBLE_DIR/ansible.cfg"
   ansible-playbook -i "$ANSIBLE_DIR/inventory.ini" "$ANSIBLE_DIR/site.yml" \
     --private-key "$SSH_KEY_PATH" \
+    -e "ansible_ssh_private_key_file=$SSH_KEY_PATH" \
     -e "k0s_local_binary=${K0S_LOCAL_BINARY:-}"
 }
 
@@ -215,66 +259,86 @@ print_endpoints() {
   host="$(terraform -chdir="$TF_DIR" output -raw control_floating_ip || true)"
   if [[ -z "$host" ]]; then
     host="$(terraform -chdir="$TF_DIR" output -raw control_internal_ip)"
-    log "No floating IP assigned; use the VPN route to the control plane internal address"
   fi
-  log "Frontend: http://${host}:30080/weather-forecast/"
-  log "API:      http://${host}:30080/forecast"
-  log "Health:   http://${host}:30080/health"
+  log "Frontend: http://$host:30080/weather-forecast/"
+  log "API:      http://$host:30080/forecast"
+  log "Ready:    http://$host:30080/ready"
 }
 
+cmd_check() {
+  resolve_credentials
+  check_vpn_and_keystone
+  if [[ -n "${WEATHER_ENDPOINT:-}" ]]; then
+    curl -fsS -m 15 "${WEATHER_ENDPOINT%/}/ready"
+    echo
+  fi
+}
 cmd_deploy() {
   resolve_credentials
   check_tools
+  ensure_ssh_pubkey
   check_vpn_and_keystone
   print_quota_summary
   ensure_k0s_binary
-  terraform_apply
+  prepare_k0s_bundle
   build_and_save_images
+  terraform_apply
   run_ansible
   print_endpoints
 }
-
 cmd_status() {
   resolve_credentials
-  terraform -chdir="$TF_DIR" output || true
-  if [[ -f "$ANSIBLE_DIR/inventory.ini" ]]; then
-    ansible -i "$ANSIBLE_DIR/inventory.ini" control -m shell -a "k0s kubectl -n weather-forecast get nodes,pods,svc,jobs,cronjobs" --private-key "$SSH_KEY_PATH" || true
-  fi
+  need_cmd terraform
+  need_cmd ansible
+  need_cmd ssh-keygen
+  ensure_ssh_pubkey
+  export ANSIBLE_CONFIG="$ANSIBLE_DIR/ansible.cfg"
+  terraform -chdir="$TF_DIR" output
+  [[ -f "$ANSIBLE_DIR/inventory.ini" ]] || die "Ansible inventory missing."
+  ansible -i "$ANSIBLE_DIR/inventory.ini" control -b -m command -a "k0s kubectl -n weather-forecast get nodes,pods,svc,jobs,cronjobs" -e "ansible_ssh_private_key_file=$SSH_KEY_PATH"
 }
-
 cmd_update() {
   resolve_credentials
   check_tools
+  ensure_ssh_pubkey
   ensure_k0s_binary
+  prepare_k0s_bundle
   build_and_save_images
   run_ansible
   print_endpoints
 }
-
 cmd_scale() {
   resolve_credentials
   check_tools
+  ensure_ssh_pubkey
   check_vpn_and_keystone
   print_quota_summary
+  local previous
+  previous="$(terraform -chdir="$TF_DIR" output -json worker_internal_ips | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+  [[ "$WORKER_COUNT" -ge "$previous" ]] || die "Downscaling requires migrating node-local PVCs and draining nodes first."
   ensure_k0s_binary
+  prepare_k0s_bundle
+  build_and_save_images
   terraform_apply
   run_ansible
   print_endpoints
 }
-
 cmd_destroy() {
   resolve_credentials
-  check_tools
-  terraform -chdir="$TF_DIR" destroy -input=false -auto-approve \
-    -var "worker_count=${WORKER_COUNT}" \
-    -var "ssh_public_key_path=${SSH_KEY_PATH}.pub"
+  need_cmd terraform
+  need_cmd ssh-keygen
+  ensure_ssh_pubkey
+  terraform_arguments
+  terraform -chdir="$TF_DIR" destroy -input=false -auto-approve "${TF_ARGS[@]}"
 }
 
 case "$COMMAND" in
+  setup) bash "$ROOT/scripts/setup-deploy-tools.sh" ;;
+  check) cmd_check ;;
   deploy) cmd_deploy ;;
   status) cmd_status ;;
   update) cmd_update ;;
   scale) cmd_scale ;;
   destroy) cmd_destroy ;;
-  *) die "Unknown command: $COMMAND (deploy|status|update|scale|destroy)" ;;
+  *) die "Unknown command: $COMMAND (setup|check|deploy|status|update|scale|destroy)" ;;
 esac

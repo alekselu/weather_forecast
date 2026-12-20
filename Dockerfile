@@ -18,7 +18,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY alembic.ini .
 COPY alembic ./alembic
 COPY app ./app
-COPY data_2023_2026_full.csv .
 
 EXPOSE 8000
 

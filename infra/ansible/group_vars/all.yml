@@ -1,5 +1,7 @@
 k0s_version: v1.37.4+k0s.0
 k0s_local_binary: ""
-postgres_password: "{{ lookup('env', 'WEATHER_POSTGRES_PASSWORD') | default('weather-pass', true) }}"
-minio_access_key: "{{ lookup('env', 'WEATHER_MINIO_ACCESS_KEY') | default('weather', true) }}"
-minio_secret_key: "{{ lookup('env', 'WEATHER_MINIO_SECRET_KEY') | default('weather-secret', true) }}"
+postgres_password: "{{ lookup('env', 'WEATHER_POSTGRES_PASSWORD') }}"
+minio_access_key: "{{ lookup('env', 'WEATHER_MINIO_ACCESS_KEY') }}"
+minio_secret_key: "{{ lookup('env', 'WEATHER_MINIO_SECRET_KEY') }}"
+
+bootstrap_timeout_seconds: 7200

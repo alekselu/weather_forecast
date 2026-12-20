@@ -5,11 +5,11 @@
 - Terraform создаёт отдельные VM `weather-forecast-cp` и `weather-forecast-worker-N` в существующей сети `student-net`.
 - Ansible ставит k0s, синхронизирует часы через chrony, настраивает local-path storage и выкладывает приложение.
 - Kubernetes namespace `weather-forecast` содержит frontend, FastAPI, PostgreSQL, MinIO, CronJob переобучения и CronJob обновления погоды.
-- Coordinator создаёт Indexed Job. Каждый pod обучает одну пару `(city, target, daily)`.
+- Coordinator создаёт Indexed Job. Каждый pod обучает одну пару `(city, target, daily/hourly)`.
 
 ## Жизненный цикл модели
 
-1. Trigger создаёт `training_runs`, если нет активного run того же scope.
+1. Trigger создаёт `training_runs`, если нет активного run в любом scope.
 2. Workers пишут артефакты задач в MinIO и статусы в PostgreSQL.
 3. Coordinator собирает ансамбль, проверяет checksum и полноту, публикует новую active version.
 4. Реплики API обнаруживают новую версию и атомарно меняют модель в памяти.
@@ -20,11 +20,14 @@
 
 - Magnum в каталоге OpenStack нет, поэтому кластер собирается на k0s.
 - Свободных floating IP нет; доступ к стенду через VPN и SSH jump.
-- На этом облаке для pod-сети между нодами потребовалось отключить Neutron port security.
+- На этом облаке для pod-сети между нодами старого стенда потребовался сетевой workaround. Для новых кластеров предусмотрен Calico VXLAN с сохранением Neutron port security.
 - Существующие машины `anemia-k8s` и `automl-server` не изменяются; jump использует `anemia-k8s`.
 - Учётные данные OpenStack/VPN/SSH переиспользуются с диска и не хранятся в Git.
 - Живой стенд: 2 ноды, без третьей VM.
 
-## Проверка масштабируемости
+## Проверка масштабируемости до исправлений
 
 20.12.2026 на живом стенде один набор city × 13 daily targets обучался 146 с при parallelism 1 и 91 с при parallelism 2. Подробности и остальные сценарии ТЗ: [`docs/verification-report.md`](verification-report.md).
+
+
+Новые Jobs используют topology spread по hostname; состояние run и указатель активной версии публикуются согласованно в PostgreSQL. [Конфигурация сети k0s](https://docs.k0sproject.io/stable/configuration/).

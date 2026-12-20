@@ -21,19 +21,20 @@
     k0s kubectl patch storageclass local-path
     -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
 
-- name: Copy metrics-server manifest if present
+- name: Check whether metrics-server image was prepared
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../../.deploy/images/metrics-server.tar"
+  delegate_to: localhost
+  become: false
+  register: metrics_archive
+
+- name: Copy metrics-server manifest
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/files/metrics-server.yaml"
     dest: /opt/weather-forecast/metrics-server.yaml
     mode: "0644"
-  failed_when: false
+  when: metrics_archive.stat.exists
 
 - name: Install metrics-server from local manifest
   ansible.builtin.command: k0s kubectl apply -f /opt/weather-forecast/metrics-server.yaml
-  failed_when: false
-
-- name: Allow metrics-server to scrape kubelets with self-signed certs
-  ansible.builtin.command: >
-    k0s kubectl -n kube-system patch deployment metrics-server --type=json
-    -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
-  failed_when: false
+  when: metrics_archive.stat.exists

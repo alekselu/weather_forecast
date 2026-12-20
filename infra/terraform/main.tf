@@ -69,7 +69,7 @@ resource "openstack_networking_secgroup_rule_v2" "internal_all" {
 
 resource "openstack_compute_instance_v2" "control" {
   name            = "${var.name_prefix}-cp"
-  image_id        = data.openstack_images_image_v2.ubuntu.id
+  image_id        = var.boot_volume_gb == 0 ? data.openstack_images_image_v2.ubuntu.id : null
   flavor_name     = var.control_flavor
   key_pair        = local.keypair
   security_groups = [openstack_networking_secgroup_v2.cluster.name]
@@ -77,18 +77,42 @@ resource "openstack_compute_instance_v2" "control" {
   network {
     uuid = data.openstack_networking_network_v2.student.id
   }
+
+  dynamic "block_device" {
+    for_each = var.boot_volume_gb > 0 ? [var.boot_volume_gb] : []
+    content {
+      uuid                  = data.openstack_images_image_v2.ubuntu.id
+      source_type           = "image"
+      destination_type      = "volume"
+      volume_size           = block_device.value
+      boot_index            = 0
+      delete_on_termination = true
+    }
+  }
 }
 
 resource "openstack_compute_instance_v2" "worker" {
   count           = var.worker_count
   name            = "${var.name_prefix}-worker-${count.index + 1}"
-  image_id        = data.openstack_images_image_v2.ubuntu.id
+  image_id        = var.boot_volume_gb == 0 ? data.openstack_images_image_v2.ubuntu.id : null
   flavor_name     = var.worker_flavor
   key_pair        = local.keypair
   security_groups = [openstack_networking_secgroup_v2.cluster.name]
 
   network {
     uuid = data.openstack_networking_network_v2.student.id
+  }
+
+  dynamic "block_device" {
+    for_each = var.boot_volume_gb > 0 ? [var.boot_volume_gb] : []
+    content {
+      uuid                  = data.openstack_images_image_v2.ubuntu.id
+      source_type           = "image"
+      destination_type      = "volume"
+      volume_size           = block_device.value
+      boot_index            = 0
+      delete_on_termination = true
+    }
   }
 }
 
@@ -97,14 +121,14 @@ resource "openstack_networking_floatingip_v2" "control" {
   pool  = var.external_network_name
 }
 
-resource "openstack_compute_floatingip_associate_v2" "control_new" {
-  count       = var.assign_floating_ip && var.reuse_floating_ip == "" && var.external_network_name != "" ? 1 : 0
-  floating_ip = openstack_networking_floatingip_v2.control[0].address
-  instance_id = openstack_compute_instance_v2.control.id
+data "openstack_networking_port_v2" "control" {
+  count      = var.assign_floating_ip && (var.reuse_floating_ip != "" || var.external_network_name != "") ? 1 : 0
+  device_id  = openstack_compute_instance_v2.control.id
+  network_id = data.openstack_networking_network_v2.student.id
 }
 
-resource "openstack_compute_floatingip_associate_v2" "control_reuse" {
-  count       = var.assign_floating_ip && var.reuse_floating_ip != "" ? 1 : 0
-  floating_ip = var.reuse_floating_ip
-  instance_id = openstack_compute_instance_v2.control.id
+resource "openstack_networking_floatingip_associate_v2" "control" {
+  count       = length(data.openstack_networking_port_v2.control)
+  floating_ip = var.reuse_floating_ip != "" ? var.reuse_floating_ip : openstack_networking_floatingip_v2.control[0].address
+  port_id     = data.openstack_networking_port_v2.control[0].id
 }

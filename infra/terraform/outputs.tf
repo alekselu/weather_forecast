@@ -8,7 +8,7 @@ output "control_internal_ip" {
 
 output "control_floating_ip" {
   value = (
-    var.reuse_floating_ip != "" ? var.reuse_floating_ip :
+    var.assign_floating_ip && var.reuse_floating_ip != "" ? var.reuse_floating_ip :
     (length(openstack_networking_floatingip_v2.control) > 0 ? openstack_networking_floatingip_v2.control[0].address : "")
   )
 }
@@ -29,7 +29,7 @@ output "ansible_inventory" {
   value = templatefile("${path.module}/inventory.tftpl", {
     control_name = openstack_compute_instance_v2.control.name
     control_ip = (
-      var.reuse_floating_ip != "" ? var.reuse_floating_ip :
+      var.assign_floating_ip && var.reuse_floating_ip != "" ? var.reuse_floating_ip :
       (length(openstack_networking_floatingip_v2.control) > 0 ? openstack_networking_floatingip_v2.control[0].address : openstack_compute_instance_v2.control.network[0].fixed_ip_v4)
     )
     control_internal_ip = openstack_compute_instance_v2.control.network[0].fixed_ip_v4
@@ -40,4 +40,9 @@ output "ansible_inventory" {
       }
     ]
   })
+}
+
+output "cluster_server_ids" {
+  description = "Exact Nova instances owned by this Terraform state"
+  value       = concat([openstack_compute_instance_v2.control.id], [for worker in openstack_compute_instance_v2.worker : worker.id])
 }

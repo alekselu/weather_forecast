@@ -1,4 +1,7 @@
-.PHONY: deploy status update scale destroy test
+.PHONY: check deploy status update scale destroy test
+
+check:
+	./deploy.sh check
 
 deploy:
 	./deploy.sh deploy

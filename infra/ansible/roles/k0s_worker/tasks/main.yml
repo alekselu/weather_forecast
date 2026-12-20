@@ -1,36 +1,59 @@
 ---
+- name: Verify that the inventory worker is not an existing control node
+  ansible.builtin.stat:
+    path: /etc/systemd/system/k0scontroller.service
+  register: existing_controller_service
+
+- name: Stop if the VM role differs from the inventory
+  ansible.builtin.assert:
+    that: not existing_controller_service.stat.exists
+    fail_msg: "Existing k0s controller service found on worker VM. Correct the inventory before deploying."
+
 - name: Check whether k0s binary exists
   ansible.builtin.stat:
     path: /usr/local/bin/k0s
   register: k0s_bin
 
-- name: Fetch k0s binary from control plane to Ansible controller
+- name: Copy k0s binary from Ansible controller cache to new workers
+  ansible.builtin.copy:
+    src: "{{ k0s_local_binary }}"
+    dest: /usr/local/bin/k0s
+    mode: "0755"
+  when:
+    - not k0s_bin.stat.exists
+    - k0s_local_binary | length > 0
+
+- name: Fetch k0s binary when no controller cache is configured
   ansible.builtin.fetch:
     src: /usr/local/bin/k0s
     dest: /tmp/weather-k0s-bin
     flat: true
   delegate_to: "{{ groups['control'][0] }}"
-  when: not k0s_bin.stat.exists
+  when: k0s_local_binary | length == 0
   run_once: true
 
-- name: Install k0s binary on worker
+- name: Install fetched binary on new worker
   ansible.builtin.copy:
     src: /tmp/weather-k0s-bin
     dest: /usr/local/bin/k0s
     mode: "0755"
-  when: not k0s_bin.stat.exists
+  when:
+    - not k0s_bin.stat.exists
+    - k0s_local_binary | length == 0
 
 - name: Read worker token from control plane
   ansible.builtin.slurp:
     src: /opt/weather-forecast/worker-token
   delegate_to: "{{ groups['control'][0] }}"
   register: token_file
+  no_log: true
 
 - name: Write worker token locally
   ansible.builtin.copy:
     dest: /opt/weather-forecast/worker-token
     content: "{{ token_file.content | b64decode }}"
     mode: "0600"
+  no_log: true
 
 - name: Install k0s worker service
   ansible.builtin.command: k0s install worker --token-file /opt/weather-forecast/worker-token

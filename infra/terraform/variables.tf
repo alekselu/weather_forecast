@@ -21,6 +21,10 @@ variable "worker_flavor" {
 variable "worker_count" {
   type    = number
   default = 2
+  validation {
+    condition     = var.worker_count >= 0 && floor(var.worker_count) == var.worker_count
+    error_message = "Worker count must be a non-negative integer."
+  }
 }
 
 variable "network_name" {
@@ -34,8 +38,13 @@ variable "external_network_name" {
 }
 
 variable "boot_volume_gb" {
-  type    = number
-  default = 40
+  type        = number
+  default     = 0
+  description = "Optional Cinder boot volume size in GiB. Zero uses the flavor root disk."
+  validation {
+    condition     = var.boot_volume_gb >= 0 && floor(var.boot_volume_gb) == var.boot_volume_gb
+    error_message = "Boot volume size must be a non-negative integer."
+  }
 }
 
 variable "keypair_name" {

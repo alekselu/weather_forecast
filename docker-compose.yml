@@ -10,7 +10,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${LOCAL_POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB} -h 127.0.0.1 -p 5432" ]
       interval: 10s
@@ -26,6 +26,24 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL}
     command: alembic upgrade head
+    restart: "no"
+
+  bootstrap:
+    build: .
+    container_name: weather_bootstrap
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      MODEL_PATH: /models
+      TRAINING_BACKEND: local
+      ARTIFACT_BACKEND: local
+      TRAINING_PARALLELISM: ${TRAINING_PARALLELISM:-2}
+      TRAINING_HOURLY_HISTORY_DAYS: ${TRAINING_HOURLY_HISTORY_DAYS:-90}
+    volumes:
+      - ml_models:/models
+    command: python -m app.bootstrap
     restart: "no"
 
   app:
@@ -59,12 +77,12 @@ services:
       TRAINING_BACKEND: local
       ARTIFACT_BACKEND: local
       TRAINING_PARALLELISM: ${TRAINING_PARALLELISM:-2}
-      AUTO_TRAIN_ON_START: "true"
+      AUTO_TRAIN_ON_START: "false"
     volumes:
       - .:/app
       - ml_models:/models
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${LOCAL_API_PORT:-8000}:8000"
     command: >
       uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
@@ -89,7 +107,7 @@ services:
     container_name: weather_nginx
     restart: always
     ports:
-      - "80:80"
+      - "127.0.0.1:${LOCAL_HTTP_PORT:-80}:80"
     environment:
       - SERVER_NAME=weather-forecast.polytech
       - FRONTEND_BASE=${FRONTEND_BASE}

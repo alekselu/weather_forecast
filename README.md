@@ -27,7 +27,7 @@ docker compose up --build
 - Health: http://localhost:8000/health
 - Ready: http://localhost:8000/ready
 
-Локальный Compose сохраняет bind-mount и Vite/uvicorn reload для разработки. Production-образы используются в Kubernetes.
+Локальный Compose запускает отдельный bootstrap-job для первичного ввода данных и обучения после миграций. API загружает опубликованную модель из общего volume. Compose сохраняет bind-mount и Vite/uvicorn reload для разработки. Production-образы используются в Kubernetes.
 
 ## Архитектура в OpenStack
 
@@ -58,7 +58,7 @@ flowchart TB
   jobs --> minio
 ```
 
-Обучение вынесено из процесса API. Coordinator режет задачи по паре город × daily-параметр и запускает Indexed Job. Статусы run/task и указатель активной версии модели хранятся в PostgreSQL. Артефакты версий лежат в MinIO. Inference-реплики периодически читают активную версию и атомарно подменяют ансамбль в памяти. Пока идёт переобучение, прогноз использует предыдущую версию.
+Обучение вынесено из процесса API. Coordinator режет задачи по паре город × параметр × гранулярность (daily/hourly) и запускает Indexed Job. Статусы run/task и указатель активной версии модели хранятся в PostgreSQL. Артефакты версий лежат в MinIO. Inference-реплики периодически читают активную версию и атомарно подменяют ансамбль в памяти. Пока идёт переобучение, прогноз использует предыдущую версию.
 
 ```mermaid
 sequenceDiagram
@@ -69,7 +69,7 @@ sequenceDiagram
   participant DB as PostgreSQL
   participant API as Inference replicas
   Trigger->>DB: create run if no duplicate
-  Coord->>Jobs: Indexed Job city x target
+  Coord->>Jobs: Indexed Job city x target x granularity
   Jobs->>Store: save task artifacts
   Jobs->>DB: task status and metrics
   Coord->>Store: assemble and validate ensemble
@@ -91,33 +91,42 @@ data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC
 
 Клиент OpenVPN в Windows обычно стабильнее, чем в WSL. После туннеля должен открываться Keystone `https://cloud.crplab.ru:5000/v3`.
 
-Учётные данные можно переиспользовать из соседнего `cloud_project`:
+Учётные данные можно переиспользовать из соседнего `cloud-project`:
 
 - OpenStack `.env` (`OS_AUTH_URL`, `OS_USERNAME`, `OS_PASSWORD`, `OS_PROJECT_NAME`, ...)
 - VPN-профиль `.ovpn`
 - SSH-ключ
 - при необходимости kubeconfig
 
-`deploy.sh` читает `../cloud_project/.env`, затем локальный `.env`. Значения секретов не печатаются и не коммитятся.
+`deploy.sh` ищет `../cloud-project/.env` (поддерживается и прежнее имя `cloud_project`). Для отдельного worktree задайте `CLOUD_PROJECT_ENV` или параметр `-CloudProjectEnv` в PowerShell. Локальный `.env` имеет приоритет. Значения секретов не печатаются и не коммитятся.
+
+Новый кластер использует Calico VXLAN с сохранением Neutron port security. Системные образы k0s загружаются в airgap bundle до создания VM. [Сеть k0s](https://docs.k0sproject.io/head/networking/), [поставка системных образов](https://docs.k0sproject.io/v1.34.7%2Bk0s.0/airgap-install/). Для существующего кластера с другой CNI требуется отдельная миграция, update её не переключает.
 
 Перед первым `apply` проверьте квоты, floating IP, flavor и сеть `student-net`. Чужие VM, security groups и FIP не изменяются.
 
 ## Single-click deployment
 
-Требования: Terraform, Ansible, SSH, curl, Docker для сборки образов. Если Docker недоступен, заранее положите tar-архивы в `.deploy/images/`.
+Требования: Ubuntu WSL или Linux, Python 3 с venv, SSH, curl и Docker. Команда setup устанавливает Terraform и Ansible в пользовательский каталог `~/.local/share/weather-forecast-tools`; deploy автоматически использует эти инструменты. При отключённом Docker положите полный набор tar-архивов в `.deploy/images/`.
 
 Windows:
 
 ```powershell
-# Сначала подключите OpenVPN в Windows
-.\deploy.ps1 -Command deploy
+# Один раз установить инструменты
+.\deploy.ps1 -Command setup -Distribution Ubuntu
+# Подключить OpenVPN и проверить доступность уже работающего стенда
+$env:WEATHER_ENDPOINT = "http://192.168.24.155:30080"
+.\deploy.ps1 -Command check -CloudProjectEnv "C:\WORK\cloud-project\.env"
+# Для новой инфраструктуры после проверки
+.\deploy.ps1 -Command deploy -CloudProjectEnv "C:\WORK\cloud-project\.env"
 ```
 
 Linux / WSL при уже поднятом VPN:
 
 ```bash
-chmod +x deploy.sh
-./deploy.sh deploy
+bash deploy.sh setup
+export CLOUD_PROJECT_ENV=/path/to/cloud-project/.env
+bash deploy.sh check
+bash deploy.sh deploy
 # или
 make deploy
 ```
@@ -131,7 +140,7 @@ WORKERS=3 ./deploy.sh scale
 ./deploy.sh destroy
 ```
 
-Повторный `deploy`/`update` обновляет образы и манифесты и сохраняет PVC PostgreSQL и MinIO. `destroy` удаляет только ресурсы с префиксом `weather-forecast-`.
+Повторный `deploy`/`update` обновляет образы и манифесты и сохраняет PVC PostgreSQL и MinIO. `destroy` работает с ресурсами текущего Terraform state. Уменьшение числа worker VM требует переноса node-local PVC и drain нод.
 
 После деплоя:
 
@@ -150,6 +159,9 @@ WORKERS=3 ./deploy.sh scale
 | `TRAINING_BACKEND` | `local` или `k8s` |
 | `ARTIFACT_BACKEND` | `local` или `minio` |
 | `TRAINING_PARALLELISM` | число одновременных training tasks |
+| `TRAINING_HOURLY_HISTORY_DAYS` | часовая история, по умолчанию 90 дней |
+| `TRAINING_SPREAD_POLICY` | ScheduleAnyway или DoNotSchedule |
+| `TRAINING_CPU_REQUEST/LIMIT`, `TRAINING_MEMORY_REQUEST/LIMIT` | ресурсы training pod |
 | `MINIO_*` | доступ к хранилищу артефактов |
 | `AUTO_TRAIN_ON_START` | локальный bootstrap обучения |
 
@@ -159,11 +171,11 @@ WORKERS=3 ./deploy.sh scale
 WORKERS=3 ./deploy.sh scale
 ```
 
-Terraform увеличивает `worker_count` без пересоздания control plane. Ansible присоединяет новые ноды к k0s. Параллелизм обучения задаётся `TRAINING_PARALLELISM`.
+Terraform увеличивает `worker_count` без пересоздания control plane. Ansible присоединяет новые ноды к k0s. Параллелизм задаётся `TRAINING_PARALLELISM` в `k8s/configmap.yaml`. Topology spread распределяет training pods по hostname при наличии ресурсов. Для строгого распределения можно задать `TRAINING_SPREAD_POLICY=DoNotSchedule` и обеспечить свободные CPU и память на обеих нодах.
 
 ## Проверка масштабируемости
 
-На стенде 20.12.2026 один набор Saint Petersburg × 13 daily SARIMAX-задач занял 146 с при `TRAINING_PARALLELISM=1` и 91 с при `TRAINING_PARALLELISM=2`. Training pods в этом измерении выполнялись на одной ноде `m1.medium`. Подробности: [`docs/verification-report.md`](docs/verification-report.md).
+В историческом измерении на стенде 20.12.2026 один набор Saint Petersburg × 13 daily SARIMAX-задач занял 146 с при `TRAINING_PARALLELISM=1` и 91 с при `TRAINING_PARALLELISM=2`. Training pods в этом измерении выполнялись на одной ноде `m1.medium`. Подробности: [`docs/verification-report.md`](docs/verification-report.md).
 
 ## Диагностика
 

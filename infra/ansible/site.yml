@@ -20,6 +20,21 @@
 - name: Configure storage, images and application
   hosts: control
   become: true
+  pre_tasks:
+    - name: Wait for cluster nodes
+      ansible.builtin.command: k0s kubectl wait --for=condition=Ready node --all --timeout=300s
+      changed_when: false
+    - name: Verify that all inventory nodes registered
+      ansible.builtin.command: k0s kubectl get nodes -o name
+      register: cluster_nodes
+      changed_when: false
+      until: cluster_nodes.stdout_lines | length >= groups['k0s_cluster'] | length
+      retries: 30
+      delay: 10
+    - name: Wait for newly registered nodes
+      ansible.builtin.command: k0s kubectl wait --for=condition=Ready node --all --timeout=300s
+      changed_when: false
   roles:
+    - images
     - storage
     - apps
