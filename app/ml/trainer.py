@@ -37,11 +37,12 @@ class Trainer:
 
     def is_running(self) -> bool:
         try:
-            if self._runs().has_active_run():
-                return True
+            active = self._runs().has_active_run()
         except Exception:
+            logger.exception("Cannot read training status from database")
             return self._registry.retraining
-        return False
+        self._registry.set_retraining(active)
+        return active
 
     async def run(self, trigger: str = "manual", scope: str = "full", city_id: int | None = None) -> dict:
         """Launched by planner, POST /retrain, bootstrap or city onboarding."""

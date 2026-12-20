@@ -76,10 +76,7 @@ async def test_fetch_location_from_success():
 
     coder._fetch_location_by.assert_awaited_once_with(
         direction=Direction.FROM,
-        query={
-            "city": "Moscow",
-            "countrycodes": "ru",
-        },
+        query="Moscow, ru",
         exactly_one=True,
     )
 
@@ -95,10 +92,7 @@ async def test_fetch_location_from_not_found():
 
     coder._fetch_location_by.assert_awaited_once_with(
         direction=Direction.FROM,
-        query={
-            "city": "NonExistentCity",
-            "countrycodes": "ru",
-        },
+        query="NonExistentCity, ru",
         exactly_one=True,
     )
 
@@ -118,10 +112,7 @@ async def test_fetch_location_from_timeout():
 
     coder._fetch_location_by.assert_awaited_once_with(
         direction=Direction.FROM,
-        query={
-            "city": "Moscow",
-            "countrycodes": "ru",
-        },
+        query="Moscow, ru",
         exactly_one=True,
     )
 
@@ -143,10 +134,7 @@ async def test_fetch_location_from_unavailable():
 
     coder._fetch_location_by.assert_awaited_once_with(
         direction=Direction.FROM,
-        query={
-            "city": "Moscow",
-            "countrycodes": "ru",
-        },
+        query="Moscow, ru",
         exactly_one=True,
     )
 

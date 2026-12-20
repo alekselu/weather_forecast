@@ -18,7 +18,7 @@ setup_logging()
 default_logger = logging.getLogger(__name__)
 logger = LoggerAdapter("CRON", default_logger)
 
-INTERNAL_DB_FIELDS = {"id", "city_id", "date"}
+INTERNAL_DB_FIELDS = {"id", "city_id", "date", "datetime"}
 
 
 def _verify_request(request: Request, db_proxy: ApiDbProxy) -> None:
@@ -48,7 +48,7 @@ async def _process_request(
     time_params: TimeRequestParams,
     db_proxy: ApiDbProxy,
 ) -> PlacedResponseData:
-    request = Request(necessary_params, time_params, [TimePeriod.DAILY])
+    request = Request(necessary_params, time_params, [TimePeriod.DAILY, TimePeriod.HOURLY])
     _verify_request(request, db_proxy)
     response: PlacedResponseData = await router.send_request(request)
     logger.debug(response.data)
@@ -58,7 +58,7 @@ async def _process_request(
 def _get_time_period_for_update() -> TimeRequestParams:
     today = datetime.today()
     yesterday = today - timedelta(days=1)
-    return TimeRequestParams(start_date=yesterday.date(), end_date=today.date())
+    return TimeRequestParams(start_date=yesterday.date(), end_date=yesterday.date())
 
 
 async def main():
@@ -91,5 +91,6 @@ async def main():
     await router.aclose()
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
 

@@ -16,7 +16,8 @@ class Settings(BaseSettings):
 
     TRAINING_BACKEND: str = "local"
     ARTIFACT_BACKEND: str = "local"
-    TRAINING_PARALLELISM: int = 2
+    TRAINING_HOURLY_HISTORY_DAYS: int = Field(90, ge=2)
+    TRAINING_PARALLELISM: int = Field(2, ge=1)
     TRAINING_MAX_ATTEMPTS: int = 3
     TRAINING_TASK_TIMEOUT_SEC: int = 1800
     AUTO_TRAIN_ON_START: bool = True

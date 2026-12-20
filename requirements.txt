@@ -4,10 +4,8 @@ geopy
 python-dotenv
 httpx
 joblib
-geopy
 pytest
 pytest-asyncio
-asyncio
 anyio
 aiohttp
 alembic
@@ -16,7 +14,6 @@ pydantic-settings
 apscheduler
 asgi-lifespan
 once-py
-python-dotenv
 SQLAlchemy
 kubernetes
 minio
@@ -27,7 +24,5 @@ xgboost
 optuna
 statsmodels
 python-dateutil
-argparse
-
 black
 isort

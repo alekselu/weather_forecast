@@ -219,6 +219,9 @@ class _BaseRegistry:
     def has_city(self, city_key: str) -> bool:
         return self.is_ready()
 
+    def has_models(self, city_key: str, targets: list[str]) -> bool:
+        return self.is_ready()
+
     @property
     def active(self):
         raise NotImplementedError

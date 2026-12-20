@@ -1,7 +1,7 @@
 """Tests for distributed training coordination, versioning and rollback."""
 from __future__ import annotations
 
-import os
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +11,8 @@ from sqlalchemy import create_engine
 from app.db.base import Base
 from app.db.models import city as city_model  # noqa: F401
 from app.db.models.city import City
+from app.db.models.weather_daily import WeatherDaily
+from app.db.models.weather_hourly import WeatherHourly
 from app.db.models.training import ModelVersion, TrainingRun, TrainingTask
 from app.db.session import ConnectionParams
 from app.ml.models.forecaster_ensemble import ForecasterGate
@@ -18,8 +20,8 @@ from app.ml.storage.artifact_store import LocalArtifactStore
 from app.ml.training.coordinator import TrainingCoordinator
 from app.ml.training.keys import format_city_key
 from app.ml.training.training_registry import DuplicateTrainingRun, TrainingRegistry
-from app.params import DAILY_PARAMS
-from app.router.messages.messages import DailyDataParams
+from app.params import DAILY_PARAMS, HOURLY_PARAMS
+from app.router.messages.messages import DailyDataParams, HourlyDataParams
 
 
 class DummyModel:
@@ -45,6 +47,14 @@ def sqlite_env(tmp_path, monkeypatch):
     with conn.session_scope() as session:
         session.add(City(name="Alpha", latitude=59.57, longitude=30.19))
         session.add(City(name="Beta", latitude=55.75, longitude=37.62))
+        session.flush()
+        for city_id in (1, 2):
+            for day in range(16):
+                session.add(WeatherDaily(city_id=city_id, date=date(2025, 1, 1) + timedelta(days=day),
+                                         **{target: float(day) for target in DAILY_PARAMS}))
+            for hour in range(48):
+                session.add(WeatherHourly(city_id=city_id, datetime=datetime(2025, 1, 1) + timedelta(hours=hour),
+                                          **{target: float(hour % 24) for target in HOURLY_PARAMS}))
     return conn, store, tmp_path
 
 
@@ -76,9 +86,10 @@ def test_task_split_covers_city_and_target(sqlite_env):
     run = registry.create_run("full", "manual", 2)
     cities = registry.list_cities()
     tasks = registry.create_tasks(run.id, cities)
-    assert len(tasks) == len(cities) * len(DAILY_PARAMS)
+    assert len(tasks) == len(cities) * (len(DAILY_PARAMS) + len(HOURLY_PARAMS))
     identities = {(t.city_id, t.target, t.granularity) for t in tasks}
     assert len(identities) == len(tasks)
+    assert {t.granularity for t in tasks} == {"daily", "hourly"}
 
 
 def test_recover_resets_running_tasks(sqlite_env):
@@ -191,3 +202,52 @@ def test_atomic_local_write(tmp_path):
     assert Path(uri).exists()
     meta = store.validate_ensemble("v-test")
     assert meta["checksum"] == checksum
+
+
+def test_real_hourly_training_and_prediction(sqlite_env, monkeypatch):
+    from app.ml.training.city_trainer import train_city_target
+    from app.ml.predictor import Predictor
+    from app.ml.registry import ModelRegistry
+    from app.schemas.forecast import PredictRequest
+
+    conn, _, _ = sqlite_env
+    monkeypatch.setattr("app.ml.predictor.get_db_connections", lambda: conn)
+    payload = train_city_target(1, "temperature_2m", "hourly")
+    ensemble = ForecasterGate()
+    ensemble.register_model(payload["target"], payload["model"], payload["city_key"])
+    registry = ModelRegistry()
+    registry._active = ensemble
+    result = Predictor(registry).predict(PredictRequest(
+        latitude=59.57, longitude=30.19, start_date=date(2025, 1, 3),
+        end_date=date(2025, 1, 4), hourly=["temperature_2m"], daily=[],
+    ))
+    assert len(result.hourly["temperature_2m"]) == 48
+    assert all(value == value for value in result.hourly["temperature_2m"])
+
+
+def test_hourly_ingestion_upserts_without_losing_time(sqlite_env, monkeypatch):
+    from app.db.utils import ApiDbProxy
+    from app.router.messages.messages import PlacedResponseData, ResponseData, ResponseParams, ResponseSpecificParams
+    from app.utils.structures import City as PlaceCity, Coordinates
+
+    conn, _, _ = sqlite_env
+    monkeypatch.setattr(ApiDbProxy, "connection", conn)
+    response = PlacedResponseData(
+        coords=Coordinates(59.57, 30.19),
+        data=ResponseData(data=[
+            ResponseParams(ResponseSpecificParams("2025-01-03T01:00"), HourlyDataParams(temperature_2m=1.5)),
+            ResponseParams(ResponseSpecificParams("2025-01-03T02:00"), HourlyDataParams(temperature_2m=2.5)),
+            ResponseParams(ResponseSpecificParams("2025-01-03"), DailyDataParams(temperature_2m_mean=9.0)),
+        ]),
+    )
+    proxy = ApiDbProxy()
+    proxy.insert_into_table(PlaceCity("Alpha"), response)
+    proxy.insert_into_table(PlaceCity("Alpha"), response)
+    with conn.get_session() as session:
+        hourly = session.query(WeatherHourly).filter(
+            WeatherHourly.city_id == 1, WeatherHourly.datetime >= datetime(2025, 1, 3)
+        ).order_by(WeatherHourly.datetime).all()
+        assert [row.datetime.hour for row in hourly] == [1, 2]
+        assert [row.temperature_2m for row in hourly] == [1.5, 2.5]
+        daily = session.query(WeatherDaily).filter_by(city_id=1, date=date(2025, 1, 3)).one()
+        assert daily.temperature_2m_mean == 9.0

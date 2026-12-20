@@ -204,7 +204,13 @@ async def get_forecast(
 
     # ── 3. Geocoding ───────────────────────────────────────────────────
     try:
-        coords = await geocoder.fetch_location_from(City(city, country_code))
+        from app.db.utils import ApiDbProxy
+
+        try:
+            db_city = ApiDbProxy().check_city_existence(City(city, country_code))
+            coords = Coordinates(db_city.latitude, db_city.longitude)
+        except ValueError:
+            coords = await geocoder.fetch_location_from(City(city, country_code))
     except LookupError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -230,7 +236,9 @@ async def get_forecast(
     city_key = format_city_key(coords.latitude, coords.longitude)
     registry_state = req.app.state.registry
     trainer_state = req.app.state.trainer
-    if registry_state.is_ready() and not registry_state.has_city(city_key):
+    if registry_state.is_ready() and not registry_state.has_models(
+        city_key, daily_params + hourly_params
+    ):
         try:
             from app.db.utils import ApiDbProxy
             from app.ml.training.historical_fetcher import HistoricalFetcher

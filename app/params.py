@@ -13,6 +13,7 @@ HOURLY_PARAMS: frozenset[str] = frozenset(
         "snowfall",
         "wind_speed_10m",
         "wind_gusts_10m",
+        "shortwave_radiation",
     }
 )
 

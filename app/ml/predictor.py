@@ -1,12 +1,11 @@
 """Orchestration of predict-flow: data -> ForecasterGate -> Response."""
 from datetime import date, timedelta
-from pathlib import Path
 import pandas as pd
 from app.db.session import get_db_connections
 from app.db.models.city import City
 from app.db.models.weather_daily import WeatherDaily
 from app.db.models.weather_hourly import WeatherHourly
-from app.params import classify_params
+from app.params import DAILY_PARAMS, HOURLY_PARAMS
 from sqlalchemy import select, func
 from app.ml.registry import ModelRegistry
 from app.ml.training.keys import format_city_key
@@ -68,91 +67,43 @@ class Predictor:
         return df
 
     def _build_hourly_features(self, lat, lon, dates) -> pd.DataFrame:
-        return self._build_features(lat=lat, lon=lon, dates=dates)
+        hours = pd.date_range(
+            pd.Timestamp(dates[0]), periods=len(dates) * 24, freq="h"
+        )
+        return pd.DataFrame({"datetime": hours, "lat": lat, "lon": lon})
 
     def _load_history(self, lat, lon, target) -> tuple[pd.DataFrame, pd.Series]:
-        """WARNING: Заглушка до тех пор, пока данные не будут положены в БД."""
-        # df = pd.read_csv(
-        #     Path(__file__).parent.parent.parent / "data_2023_2026_full.csv",
-        #     parse_dates=["time"],
-        #     date_format="%Y-%m-%d",
-        # ).rename(columns={"time": "date"})
-        conn = get_db_connections()
-        with conn.session_scope() as session:
-            stmt = (
-                select(
-                    WeatherDaily.date,
-                    # информация о городе
-                    City.id.label("city_id"),
-                    City.name.label("city_name"),
-                    City.latitude,
-                    City.longitude,
-                    # погодные данные
-                    WeatherDaily.temperature_2m_mean,
-                    WeatherDaily.temperature_2m_min,
-                    WeatherDaily.temperature_2m_max,
-                    WeatherDaily.precipitation_sum,
-                    WeatherDaily.rain_sum,
-                    WeatherDaily.snowfall_sum,
-                    WeatherDaily.precipitation_hours,
-                    WeatherDaily.pressure_msl_mean,
-                    WeatherDaily.relative_humidity_2m_mean,
-                    WeatherDaily.wind_speed_10m_max,
-                    WeatherDaily.wind_gusts_10m_max,
-                    WeatherDaily.shortwave_radiation_sum,
-                    WeatherDaily.sunshine_duration,
-                    WeatherDaily.uv_index_max,
-                    WeatherDaily.daylight_duration,
-                )
-                .join(City, WeatherDaily.city_id == City.id)
-                .where(
-                    (func.abs(City.latitude - lat) < 0.5)
-                    & (func.abs(City.longitude - lon) < 0.5)
-                )
-            )
-            df = pd.read_sql(
-                stmt,
-                session.bind,
-                parse_dates={"date": "%Y-%m-%d"},
-            )
-        df["lat"] = lat
-        df["lon"] = lon
-        return df.drop(columns=[target]), df[target]
+        return self._load_observations(lat, lon, target, WeatherDaily, "date", DAILY_PARAMS)
 
     def _load_history_hourly(self, lat, lon, target) -> tuple[pd.DataFrame, pd.Series]:
+        return self._load_observations(lat, lon, target, WeatherHourly, "datetime", HOURLY_PARAMS)
+
+    @staticmethod
+    def _load_observations(lat, lon, target, table, time_field, targets):
+        if target not in targets:
+            raise ValueError(f"Unknown weather target: {target}")
+        column = getattr(table, target)
+        timestamp = getattr(table, time_field)
+        # Match the normalized coordinate key used by training, rather than
+        # mixing observations from multiple cities within a half-degree radius.
+        distance = func.abs(City.latitude - lat) + func.abs(City.longitude - lon)
+        city_id = (
+            select(City.id)
+            .where(func.abs(City.latitude - lat) < 0.00001,
+                   func.abs(City.longitude - lon) < 0.00001)
+            .order_by(distance, City.id)
+            .limit(1)
+            .scalar_subquery()
+        )
+        stmt = (
+            select(timestamp, column.label(target))
+            .where(table.city_id == city_id, column.isnot(None))
+            .order_by(timestamp, table.id)
+        )
         conn = get_db_connections()
         with conn.session_scope() as session:
-            stmt = (
-                select(
-                    WeatherHourly.datetime,
-                    # информация о городе
-                    City.id.label("city_id"),
-                    City.name.label("city_name"),
-                    City.latitude,
-                    City.longitude,
-                    # погодные данные
-                    WeatherHourly.temperature_2m,
-                    WeatherHourly.apparent_temperature,
-                    WeatherHourly.precipitation,
-                    WeatherHourly.rain,
-                    WeatherHourly.snowfall,
-                    WeatherHourly.pressure_msl,
-                    WeatherHourly.relative_humidity_2m,
-                    WeatherHourly.wind_speed_10m,
-                    WeatherHourly.wind_gusts_10m,
-                    WeatherHourly.shortwave_radiation,
-                )
-                .join(City, WeatherHourly.city_id == City.id)
-                .where(
-                    (func.abs(City.latitude - lat) < 0.5)
-                    & (func.abs(City.longitude - lon) < 0.5)
-                )
-            )
-            df = pd.read_sql(
-                stmt,
-                session.bind,
-                parse_dates={"datetime": "%Y-%m-%dT%H:%M"},
-            )
-        df["lat"] = lat
-        df["lon"] = lon
-        return df.drop(columns=[target]), df[target]
+            frame = pd.read_sql(stmt, session.connection(), parse_dates=[time_field])
+        frame = frame.drop_duplicates(time_field, keep="last").reset_index(drop=True)
+        frame["lat"] = lat
+        frame["lon"] = lon
+        return frame.drop(columns=[target]), frame[target]

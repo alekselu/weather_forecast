@@ -11,7 +11,7 @@ async def health(request: Request) -> HealthResponse:
         status="ok" if reg.is_ready() else "no_model",
         model_loaded=reg.is_ready(),
         model_version=reg.version,
-        retraining_now=reg.retraining,
+        retraining_now=request.app.state.trainer.is_running(),
     )
 
 

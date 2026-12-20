@@ -49,6 +49,11 @@ class ModelRegistry:
             return self._active.has_city(city_key)
         return True
 
+    def has_models(self, city_key: str, targets: list[str]) -> bool:
+        if self._active is None:
+            return False
+        return all(self._active.has_model(target, city_key) for target in targets)
+
     # ── Init at start ────────────────────────────────────────────
     async def load_from_disk(self, path: str) -> None:
         """Load saved ensemble when the container starts."""

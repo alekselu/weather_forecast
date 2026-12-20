@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 from enum import StrEnum
 
 from app.utils.structures import TimePeriod, Coordinates
+from app.params import HOURLY_PARAMS
 
 
 @dataclass
@@ -115,12 +116,13 @@ class HourlyDataParams(DataParams):
     precipitation: float | None = None
     rain: float | None = None
     snowfall: float | None = None
-    surface_pressure: float | None = None
+    apparent_temperature: float | None = None
+    pressure_msl: float | None = None
     wind_speed_10m: float | None = None
-    wind_direction_10m: float | None = None
     wind_gusts_10m: float | None = None
-    cloud_cover: float | None = None
     shortwave_radiation: float | None = None
+    visibility: float | None = None
+    uv_index: float | None = None
 
     @classmethod
     def time_period(cls) -> TimePeriod:
@@ -168,6 +170,8 @@ class Request:
         for period in self.time_periods:
             data_cls: type[DataParams] = _data_params_class(period)
             variable_names = data_cls.field_names()
+            if period == TimePeriod.HOURLY:
+                variable_names = tuple(name for name in variable_names if name in HOURLY_PARAMS)
             result[period] = variable_names
         return result
 

@@ -1,7 +1,7 @@
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime
-from sqlalchemy import inspect, func
+from sqlalchemy import inspect, func, select
 from typing import Dict, Any
 from app.db.session import ConnectionParams, get_db_connections
 from app.utils.structures import TimePeriod, Coordinates, City, Place
@@ -13,7 +13,7 @@ from app.router.messages.messages import (
 )
 from app.db.models.city import City as CityTable
 from app.db.models.weather_daily import WeatherDaily
-from pathlib import Path
+from app.db.models.weather_hourly import WeatherHourly
 import pandas as pd
 
 default_logger = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ class ApiDbProxy:
             case TimePeriod.DAILY:
                 return WeatherDaily
             case TimePeriod.HOURLY:
-                raise ValueError("Hourly table is not supported now")
+                return WeatherHourly
             case _:
                 raise ValueError("Unknown time period")
 
@@ -141,103 +141,73 @@ class ApiDbProxy:
                 f"and DB {Coordinates(db_lat, db_lon)} does not match"
             )
 
-        with self.connection.get_session() as session:
-            written = 0
-
+        # Serialize ingestion for the city and load existing rows in batches.
+        with self.connection.session_scope() as session:
+            session.execute(
+                select(CityTable.id)
+                .where(CityTable.id == db_city.id)
+                .with_for_update()
+            )
+            batches = {}
             for data in response.data.data:
-                table: TableType = self._from_time_period_to_table_type(
-                    data.data_params.time_period()
+                table = self._from_time_period_to_table_type(data.data_params.time_period())
+                time_field = "date" if table is WeatherDaily else "datetime"
+                raw_time = data.params.time
+                timestamp = (
+                    date.fromisoformat(raw_time[:10])
+                    if table is WeatherDaily
+                    else datetime.fromisoformat(raw_time)
                 )
                 values = {
                     "city_id": db_city.id,
-                    **self._convert_request_params_to_db_format(data.params),
+                    time_field: timestamp,
                     **data.data_params.to_dict(),
                 }
-                raw_date = values["date"]
-                if isinstance(raw_date, str):
-                    values["date"] = date.fromisoformat(raw_date[:10])
-                elif isinstance(raw_date, datetime):
-                    values["date"] = raw_date.date()
-                existing = (
-                    session.query(table)
-                    .filter_by(city_id=db_city.id, date=values["date"])
-                    .one_or_none()
-                )
-                if existing is None:
-                    session.add(table(**values))
-                else:
-                    for key, value in values.items():
-                        if key in {"city_id", "date"}:
-                            continue
-                        if value is not None:
-                            setattr(existing, key, value)
-                written += 1
+                batches.setdefault(table, {})[timestamp] = values
 
-            try:
-                session.commit()
-                logger.info(
-                    f"Successfully upserted {written} records for city {city}"
-                )
-            except Exception as e:
-                session.rollback()
-                logger.error(f"Insertion failed for city {city}: {e}")
-                raise
+            for table, rows in batches.items():
+                time_field = "date" if table is WeatherDaily else "datetime"
+                column = getattr(table, time_field)
+                existing = session.scalars(
+                    select(table)
+                    .where(
+                        table.city_id == db_city.id,
+                        column.between(min(rows), max(rows)),
+                    )
+                    .order_by(table.id)
+                ).all()
+                # Legacy daily rows may contain duplicate dates. Update every
+                # existing copy without creating additional duplicates.
+                by_time = {}
+                for row in existing:
+                    by_time.setdefault(getattr(row, time_field), []).append(row)
+                for timestamp, values in rows.items():
+                    matches = by_time.get(timestamp)
+                    if not matches:
+                        session.add(table(**values))
+                        continue
+                    for row in matches:
+                        for key, value in values.items():
+                            if key not in {"city_id", time_field} and value is not None:
+                                setattr(row, key, value)
+
+            logger.info(f"Upserted {len(response.data.data)} records for city {city}")
 
 
 def load_weather_history(
-    session,
-    city: str,
-    target: str,
-    before: date,
+    session, city: str, target: str, before: date
 ) -> pd.DataFrame:
-    """
-    WARNING: Заглушка.
-    Загружает историю погоды из CSV-файла вместо БД.
+    """Load historical daily observations for a city before the given date."""
+    from app.params import DAILY_PARAMS
 
-    Параметры:
-        session: mock SQLAlchemy Session (используется только для совместимости с тестами)
-        city: название города
-        target: название погодного параметра
-        before: вернуть данные строго раньше этой даты
-
-    Возвращает:
-        pd.DataFrame с колонками:
-            - date
-            - value
-    """
-
-    # Для прохождения теста:
-    # session.execute должен быть вызван ровно 1 раз
-    session.execute("SELECT mocked_query")
-
-    csv_path = (
-        Path(__file__).resolve().parents[2]
-        / "tests"
-        / "fixtures"
-        / "data_2023_2026.csv"
+    if target not in DAILY_PARAMS:
+        raise ValueError(f"Unknown daily target: {target}")
+    column = getattr(WeatherDaily, target)
+    stmt = (
+        select(WeatherDaily.date, column.label("value"))
+        .join(CityTable, WeatherDaily.city_id == CityTable.id)
+        .where(CityTable.name == city, WeatherDaily.date < before, column.isnot(None))
+        .order_by(WeatherDaily.date)
     )
-
-    df = pd.read_csv(csv_path)
-    df["city"] = city
-
-    # Проверяем обязательные колонки
-    required_columns = {"date", "city", target}
-    missing = required_columns - set(df.columns)
-
-    if missing:
-        raise ValueError(f"Missing columns in CSV: {missing}")
-
-    # Преобразуем дату
-    df["date"] = pd.to_datetime(df["date"]).dt.date
-
-    # Фильтрация
-    df = df[(df["city"] == city) & (df["date"] < before)][["date", target]]
-
-    # Переименовываем target -> value
-    df = df.rename(columns={target: "value"})
-
-    # Сортировка по дате
-    df = df.sort_values("date").reset_index(drop=True)
-
-    # commit вызывать нельзя (по тестам)
-    return df
+    rows = session.execute(stmt).fetchall()
+    return pd.DataFrame(rows, columns=["date", "value"]).sort_values("date").reset_index(drop=True)

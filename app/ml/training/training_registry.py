@@ -6,6 +6,7 @@ import json
 from datetime import datetime
 from typing import Iterable
 
+from sqlalchemy import distinct, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.db.models.city import City
@@ -15,9 +16,8 @@ from app.db.models.training import (
     TrainingRun,
     TrainingTask,
 )
-from app.db.models.weather_daily import WeatherDaily
 from app.db.session import get_db_connections
-from app.params import DAILY_PARAMS
+from app.ml.training.city_trainer import TRAINING_SOURCES, training_conditions
 
 
 class DuplicateTrainingRun(Exception):
@@ -119,38 +119,35 @@ class TrainingRegistry:
                 session.expunge(city)
             return cities
 
-    def create_tasks(self, run_id: int, cities: Iterable[City], granularity: str = "daily") -> list[TrainingTask]:
+    def create_tasks(
+        self, run_id: int, cities: Iterable[City], granularity: str | None = None
+    ) -> list[TrainingTask]:
         created: list[TrainingTask] = []
+        granularities = (granularity,) if granularity else tuple(TRAINING_SOURCES)
         with self._conn.session_scope() as session:
             for city in cities:
-                for target in sorted(DAILY_PARAMS):
-                    column = getattr(WeatherDaily, target, None)
-                    if column is not None:
-                        city_rows = (
-                            session.query(WeatherDaily)
-                            .filter(WeatherDaily.city_id == city.id)
-                            .count()
-                        )
-                        rows = (
-                            session.query(WeatherDaily)
-                            .filter(
-                                WeatherDaily.city_id == city.id,
-                                column.isnot(None),
+                for period in granularities:
+                    table, timestamp, targets, minimum = TRAINING_SOURCES[period]
+                    conditions = training_conditions(session, city.id, period)
+                    for target in sorted(targets):
+                        column = getattr(table, target)
+                        rows = session.scalar(
+                            select(func.count(distinct(timestamp))).where(
+                                *conditions, column.isnot(None)
                             )
-                            .count()
                         )
-                        if city_rows > 0 and rows < 14:
+                        if rows < minimum:
                             continue
-                    task = TrainingTask(
-                        run_id=run_id,
-                        city_id=city.id,
-                        target=target,
-                        granularity=granularity,
-                        status="pending",
-                        attempt=0,
-                    )
-                    session.add(task)
-                    created.append(task)
+                        task = TrainingTask(
+                            run_id=run_id,
+                            city_id=city.id,
+                            target=target,
+                            granularity=period,
+                            status="pending",
+                            attempt=0,
+                        )
+                        session.add(task)
+                        created.append(task)
             session.flush()
             for task in created:
                 session.refresh(task)

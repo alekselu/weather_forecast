@@ -31,12 +31,25 @@ class ForecasterGate:
             self.models[target][city_key] = model
             self.is_global[target] = False
 
+    def _find_model(self, target: str, city: str):
+        models = self.models.get(target, {})
+        if self.is_global.get(target):
+            return models.get("global")
+        key = normalize_city_key(city)
+        model = models.get(key)
+        if model is not None:
+            return model
+        # Older serialized ensembles use raw coordinate strings.
+        for saved_key, candidate in models.items():
+            if normalize_city_key(saved_key) == key:
+                return candidate
+        return None
+
+    def has_model(self, target: str, city: str) -> bool:
+        return self._find_model(target, city) is not None
+
     def has_city(self, city: str) -> bool:
-        city_key = normalize_city_key(city)
-        for city_models in self.models.values():
-            if city_key in city_models:
-                return True
-        return False
+        return any(self.has_model(target, city) for target in self.models)
 
     def clone(self) -> "ForecasterGate":
         cloned = ForecasterGate()
@@ -54,14 +67,7 @@ class ForecasterGate:
         X_history: pd.DataFrame,
         y_history: pd.Series,
     ):
-        city_key = normalize_city_key(city)
-        if self.is_global.get(target):
-            model = self.models[target]["global"]
-        else:
-            model = self.models[target].get(city_key)
-            if model is None:
-                # Backward compatible lookup for legacy un-normalized keys.
-                model = self.models[target].get(city)
+        model = self._find_model(target, city)
         if model is None:
             raise ValueError(f"No model found for {target} in {city}")
         print("Chose model")
