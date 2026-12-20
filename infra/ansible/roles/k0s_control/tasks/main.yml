@@ -1,13 +1,18 @@
 ---
-- name: Verify that the inventory control node is not an existing worker
+- name: Check whether a k0s controller service already exists
+  ansible.builtin.stat:
+    path: /etc/systemd/system/k0scontroller.service
+  register: existing_controller_service
+
+- name: Check whether a k0s worker service already exists
   ansible.builtin.stat:
     path: /etc/systemd/system/k0sworker.service
   register: existing_worker_service
 
-- name: Stop if the VM role differs from the inventory
+- name: Stop if the inventory control node is a worker-only VM
   ansible.builtin.assert:
-    that: not existing_worker_service.stat.exists
-    fail_msg: "Existing k0s worker service found on control VM. Correct the inventory before deploying."
+    that: not (existing_worker_service.stat.exists and not existing_controller_service.stat.exists)
+    fail_msg: "Existing k0s worker service found on control VM without a controller. Correct the inventory before deploying."
 
 - name: Check whether k0s binary exists
   ansible.builtin.stat:

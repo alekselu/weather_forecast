@@ -17,8 +17,12 @@
 
 ## Осталось
 
-1. Восстановить Docker Desktop (daemon возвращает HTTP 500), собрать и проверить облегчённые production-образы. Первая сборка остановлена из-за нехватки места на системном диске.
-2. Проверить последнюю миграцию алгоритмов на PostgreSQL и выполнить обновлённое single-click deployment в OpenStack. Существующий облачный стенд не изменялся.
-3. Подтвердить размещение training pods на нескольких физических нодах и измерить ускорение после развёртывания.
+Пункты ниже закрыты 20.12.2026 после подтягивания этих исправлений.
+
+1. Docker Desktop был доступен. Production API-образ собран: около 239 MiB tar вместо прежних 683 MiB.
+2. Миграции на отдельном PostgreSQL дошли до `d9e4c310b852`, колонки `model_type` и `tuning_trials` появились. Живой стенд обновлён через Ansible без `terraform apply` и без смены CNI.
+3. Bootstrap Job `weather-train-15-2611f4da` разместил 12 pods на `weather-forecast-cp` и 11 на `weather-forecast-worker-2`. Повторный замер daily+hourly: 291 с при parallelism 1 и 187 с при parallelism 2.
+
+Ограничения прежние: нет FIP, две VM, на существующем кластере сохранены kube-router и ранее выключенный Neutron port security.
 
 История этапов находится в каталоге steps/00.md–08.md.

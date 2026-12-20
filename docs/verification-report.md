@@ -1,6 +1,6 @@
 # Отчёт о проверке OpenStack/k0s стенда
 
-Дата проверки: 20 декабря 2026. Этот отчёт фиксирует первоначальный живой стенд до последующих исправлений в коде. Результаты локальных исправлений записаны в каталоге steps.
+Дата первичной проверки: 20 декабря 2026. Ниже сначала сохранены результаты первого живого стенда. Повторная проверка после исправлений коллеги записана в конце файла.
 
 Стенд поднимался отдельно от `anemia-k8s` и `automl-server`. Существующие VM не изменялись; `anemia-k8s` использовался только как SSH jump.
 
@@ -73,3 +73,18 @@ Bootstrap на стенде сначала падал: ingest писал тол�
 - Distributed path обучает daily SARIMAX. Hourly и XGBoost/Optuna в Indexed Job не входят.
 - Полный `./deploy.sh deploy` с нуля после частичного стенда не повторялся: `terraform apply` мог попытаться создать worker-1 заново.
 - `tests/integration/test_async_router.py` не собирается: импорт `app.router.async_router` отсутствует в текущем дереве. Это старый тест, не новый distributed path.
+
+## Повторная проверка после исправлений
+
+20.12.2026 стенд обновлён Ansible без `terraform apply` и без смены CNI. Миграции дошли до `d9e4c310b852`. PVC сохранились. `/ready` вернул новую версию модели. `/forecast` для Saint Petersburg вернул 1 daily и 24 hourly значения.
+
+Повторный `/retrain`: `started`, затем `already_running`. Прогноз во время retrain: HTTP 200. `POST /models/rollback` вернул предыдущую версию. После публикации все API-реплики сошлись на одной `model_version`.
+
+Bootstrap Job `weather-train-15-2611f4da` завершил 23/23 tasks: 12 pods на `weather-forecast-cp`, 11 на `weather-forecast-worker-2`. Более поздний bench-p2 снова упаковал pods на `m1.medium`, когда на меньшей ноде не хватило свободных ресурсов.
+
+| TRAINING_PARALLELISM | Время coordinator Job, daily+hourly |
+|---|---|
+| 1 | 291 с |
+| 2 | 187 с |
+
+Локально после pull: `pytest -m "not integration"` — 175 passed, 7 deselected.

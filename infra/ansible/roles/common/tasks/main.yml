@@ -37,8 +37,17 @@
     state: directory
     mode: "0755"
 
+- name: Check whether the local k0s airgap bundle exists
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../../.deploy/k0s-images.tar"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  register: k0s_airgap_bundle
+
 - name: Deliver system images before starting k0s
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../../.deploy/k0s-images.tar"
     dest: /var/lib/k0s/images/weather-forecast-core.tar
     mode: "0644"
+  when: k0s_airgap_bundle.stat.exists

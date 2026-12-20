@@ -177,7 +177,7 @@ Terraform увеличивает `worker_count` без пересоздания 
 
 ## Проверка масштабируемости
 
-В историческом измерении на стенде 20.12.2026 один набор Saint Petersburg × 13 daily SARIMAX-задач занял 146 с при `TRAINING_PARALLELISM=1` и 91 с при `TRAINING_PARALLELISM=2`. Training pods в этом измерении выполнялись на одной ноде `m1.medium`. Подробности: [`docs/verification-report.md`](docs/verification-report.md).
+После обновления стенда 20.12.2026 набор daily+hourly SARIMAX-задач занял 291 с при `TRAINING_PARALLELISM=1` и 187 с при `TRAINING_PARALLELISM=2`. Bootstrap Job распределил training pods по обеим нодам. Подробности: [`docs/verification-report.md`](docs/verification-report.md).
 
 ## Диагностика
 

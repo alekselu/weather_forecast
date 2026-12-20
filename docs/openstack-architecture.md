@@ -25,9 +25,9 @@
 - Учётные данные OpenStack/VPN/SSH переиспользуются с диска и не хранятся в Git.
 - Живой стенд: 2 ноды, без третьей VM.
 
-## Проверка масштабируемости до исправлений
+## Проверка масштабируемости
 
-20.12.2026 на живом стенде один набор city × 13 daily targets обучался 146 с при parallelism 1 и 91 с при parallelism 2. Подробности и остальные сценарии ТЗ: [`docs/verification-report.md`](verification-report.md).
+После обновления стенда 20.12.2026 набор daily+hourly задач обучался 291 с при parallelism 1 и 187 с при parallelism 2. Bootstrap Job разместил pods на обеих нодах. Подробности: [`docs/verification-report.md`](verification-report.md).
 
 
 Новые Jobs используют topology spread по hostname; состояние run и указатель активной версии публикуются согласованно в PostgreSQL. [Конфигурация сети k0s](https://docs.k0sproject.io/stable/configuration/).
