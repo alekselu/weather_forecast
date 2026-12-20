@@ -277,6 +277,12 @@ class FakeTrainer:
     def is_running(self) -> bool:
         return self._running
 
+    async def reserve(self, **kwargs):
+        return {"status": "already_running" if self.is_running() else "started", "run_id": 1}
+
+    async def execute_reserved(self, run_id):
+        self.called = True
+
     async def run(self, *args, **kwargs) -> dict:
         self.called = True
         return {"status": "started"}

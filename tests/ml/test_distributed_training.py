@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import create_engine
@@ -182,8 +183,9 @@ def test_partial_run_does_not_publish(sqlite_env):
     registry.fail_task(tasks[1].id, "boom", max_attempts=1)
 
     coordinator = TrainingCoordinator(registry=registry, store=store)
-    with pytest.raises(RuntimeError):
-        coordinator.execute_run(run.id)
+    with patch('app.ml.training.coordinator.get_training_backend'):
+        with pytest.raises(RuntimeError):
+            coordinator.execute_run(run.id)
     assert registry.get_active_version().version_id == "v1"
     assert registry.get_run(run.id).status == "failed"
 
@@ -251,3 +253,77 @@ def test_hourly_ingestion_upserts_without_losing_time(sqlite_env, monkeypatch):
         assert [row.temperature_2m for row in hourly] == [1.5, 2.5]
         daily = session.query(WeatherDaily).filter_by(city_id=1, date=date(2025, 1, 3)).one()
         assert daily.temperature_2m_mean == 9.0
+
+
+def test_concurrent_run_reservation(sqlite_env):
+    def reserve(scope, city_id):
+        try:
+            return TrainingRegistry().create_run(scope, "test", 2, city_id).id
+        except DuplicateTrainingRun:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(reserve, "full", None)
+        second = pool.submit(reserve, "city", 1)
+        results = [first.result(), second.result()]
+    assert sum(result is not None for result in results) == 1
+
+
+def test_task_claim_and_retry_are_exclusive(sqlite_env):
+    registry = TrainingRegistry()
+    run = registry.create_run("full", "test", 2)
+    task = registry.create_tasks(run.id, registry.list_cities()[:1])[0]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda worker: TrainingRegistry().claim_task(task.id, worker, 2), ["a", "b"]))
+    assert sum(result is not None for result in results) == 1
+    registry.reset_stale_running_tasks(run.id, 2)
+    attempt = registry.claim_task(task.id, "retry", 2)
+    assert attempt.attempt == 2
+    registry.reset_stale_running_tasks(run.id, 2)
+    assert registry.claim_task(task.id, "exhausted", 2) is None
+
+
+def test_k8s_job_spreads_across_hosts(sqlite_env, monkeypatch):
+    from app.ml.training.backends import KubernetesTrainingBackend
+    from kubernetes import client, config
+
+    registry = TrainingRegistry()
+    run = registry.create_run("full", "test", 2)
+    registry.create_tasks(run.id, registry.list_cities()[:1])
+    batch = MagicMock()
+    batch.list_namespaced_job.return_value.items = []
+    batch.read_namespaced_job.return_value.status.conditions = [
+        client.V1JobCondition(type="Complete", status="True")
+    ]
+    monkeypatch.setattr(config, "load_incluster_config", lambda: None)
+    monkeypatch.setattr(client, "BatchV1Api", lambda: batch)
+    KubernetesTrainingBackend().run_tasks(registry, sqlite_env[1], run.id)
+    spec = batch.create_namespaced_job.call_args.kwargs["body"].spec
+    assert spec.completion_mode == "Indexed"
+    assert spec.parallelism == 2
+    assert spec.backoff_limit_per_index == 0
+    assert spec.template.spec.topology_spread_constraints[0].topology_key == "kubernetes.io/hostname"
+
+
+def test_recovery_attaches_to_existing_k8s_job(sqlite_env, monkeypatch):
+    from app.ml.training.backends import KubernetesTrainingBackend
+    from kubernetes import client, config
+
+    registry = TrainingRegistry()
+    run = registry.create_run("full", "test", 2)
+    tasks = registry.create_tasks(run.id, registry.list_cities()[:1])
+    registry.claim_task(tasks[0].id, "worker", 3)
+    batch = MagicMock()
+    job = MagicMock()
+    job.status.conditions = []
+    job.metadata.name = "existing-job"
+    job.spec.active_deadline_seconds = 20
+    batch.list_namespaced_job.return_value.items = [job]
+    monkeypatch.setattr(config, "load_incluster_config", lambda: None)
+    monkeypatch.setattr(client, "BatchV1Api", lambda: batch)
+    backend = KubernetesTrainingBackend()
+    with patch.object(backend, "_wait_job") as wait:
+        backend.run_tasks(registry, sqlite_env[1], run.id)
+        wait.assert_called_once()
+    batch.create_namespaced_job.assert_not_called()
+    assert registry.list_tasks(run.id, statuses=("running",))[0].id == tasks[0].id

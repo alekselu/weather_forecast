@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
-from collections import defaultdict
 from datetime import datetime, timezone
+from uuid import uuid4
 from typing import Any
 
 from app.config import settings
@@ -43,11 +43,6 @@ class TrainingCoordinator:
         except DuplicateTrainingRun:
             return {"status": "already_running", "run_id": None}
 
-        cities = self.registry.list_cities(city_id if scope == "city" else None)
-        if not cities:
-            self.registry.mark_failed(run.id, "No cities available for training")
-            return {"status": "failed", "run_id": run.id, "error": "no_cities"}
-        self.registry.create_tasks(run.id, cities)
         if execute:
             self.execute_run(run.id)
             finished = self.registry.get_run(run.id)
@@ -59,45 +54,58 @@ class TrainingCoordinator:
         return {"status": "started", "run_id": run.id}
 
     def recover_unfinished(self) -> None:
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        stale_after = max(300, int(settings.TRAINING_TASK_TIMEOUT_SEC))
         for run in self.registry.unfinished_runs():
-            started = run.started_at or run.created_at
-            if started is not None and (now - started).total_seconds() < stale_after:
-                logger.info("Skip recover for active training run %s", run.id)
-                continue
-            logger.info("Recovering unfinished training run %s", run.id)
-            self.registry.reset_stale_running_tasks(run.id)
             self.execute_run(run.id)
 
     def execute_run(self, run_id: int) -> None:
-        run = self.registry.get_run(run_id)
-        if run is None:
-            raise ValueError(f"Unknown run {run_id}")
-        self.registry.mark_running(run_id)
-        try:
-            backend = get_training_backend()
-            backend.run_tasks(self.registry, self.store, run_id)
-            # Retry remaining pending tasks after first pass.
-            for _ in range(settings.TRAINING_MAX_ATTEMPTS):
-                pending = self.registry.list_tasks(run_id, statuses=("pending",))
-                if not pending:
-                    break
-                backend.run_tasks(self.registry, self.store, run_id)
-            failed = self.registry.list_tasks(run_id, statuses=("failed", "pending", "running"))
-            succeeded = self.registry.list_tasks(run_id, statuses=("succeeded",))
-            if failed or not succeeded:
-                raise RuntimeError(
-                    f"Training run {run_id} is incomplete: "
-                    f"succeeded={len(succeeded)} unsuccessful={len(failed)}"
-                )
-            self.registry.mark_aggregating(run_id)
-            version_id = self._publish(run_id, succeeded)
-            self.registry.mark_succeeded(run_id, version_id)
-        except Exception as exc:
-            logger.exception("Training run %s failed", run_id)
-            self.registry.mark_failed(run_id, str(exc))
-            raise
+        with self.registry.execution_lock(run_id) as acquired:
+            if not acquired:
+                logger.info("Run %s already has a coordinator", run_id)
+                return
+            run = self.registry.get_run(run_id)
+            if run is None:
+                raise ValueError(f"Unknown run {run_id}")
+            if run.status not in ("pending", "running", "aggregating"):
+                return
+
+            try:
+                self.registry.mark_running(run_id)
+                if not self.registry.list_tasks(run_id):
+                    cities = self.registry.list_cities(run.city_id if run.scope == "city" else None)
+                    if not cities:
+                        raise RuntimeError("No cities available for training")
+                    if run.scope == "city":
+                        from app.ml.training.historical_fetcher import HistoricalFetcher
+
+                        async def ingest():
+                            fetcher = HistoricalFetcher()
+                            try:
+                                await fetcher.ensure_city_history(cities[0].name)
+                            finally:
+                                await fetcher.aclose()
+
+                        asyncio.run(ingest())
+                    if not self.registry.create_tasks(run_id, cities):
+                        raise RuntimeError("No weather series have enough observations for training")
+
+                backend = get_training_backend()
+                for _ in range(settings.TRAINING_MAX_ATTEMPTS + 1):
+                    backend.run_tasks(self.registry, self.store, run_id)
+                    if not self.registry.list_tasks(run_id, statuses=("pending", "running")):
+                        break
+                failed = self.registry.list_tasks(run_id, statuses=("failed", "pending", "running"))
+                succeeded = self.registry.list_tasks(run_id, statuses=("succeeded",))
+                if failed or not succeeded:
+                    raise RuntimeError(
+                        f"Training run {run_id} is incomplete: "
+                        f"succeeded={len(succeeded)} unsuccessful={len(failed)}"
+                    )
+                self.registry.mark_aggregating(run_id)
+                self._publish(run_id, succeeded)
+            except Exception as exc:
+                logger.exception("Training run %s failed", run_id)
+                self.registry.mark_failed(run_id, str(exc))
+                raise
 
     def _publish(self, run_id: int, tasks) -> str:
         ensemble = self._base_ensemble()
@@ -116,7 +124,7 @@ class TrainingCoordinator:
             mae = (payload.get("metrics") or {}).get("mae")
             if mae is not None:
                 maes.append(float(mae))
-        version_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        version_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:12]
         parent = self.registry.get_active_version()
         metrics = {
             "mae": (sum(maes) / len(maes)) if maes else None,
@@ -142,6 +150,7 @@ class TrainingCoordinator:
             checksum=checksum,
             metrics=metrics,
             parent_version=parent.version_id if parent else None,
+            run_id=run_id,
         )
         return version_id
 
@@ -159,6 +168,8 @@ class TrainingCoordinator:
             ) from exc
 
     def rollback(self, version_id: str | None = None) -> str:
+        if self.registry.has_active_run():
+            raise DuplicateTrainingRun("Cannot roll back while training is active")
         current = self.registry.get_active_version()
         target_id = version_id
         if target_id is None:

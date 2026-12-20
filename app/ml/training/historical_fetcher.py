@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import httpx
@@ -24,10 +25,11 @@ class HistoricalFetcher:
         geocoder: GeoCoder | None = None,
         router: AsyncRouter | None = None,
     ) -> None:
+        self._router = router or AsyncRouter()
         self._service = CityService(
             db_proxy=db_proxy or ApiDbProxy(),
             geocoder=geocoder or GeoCoder(),
-            router=router or AsyncRouter(),
+            router=self._router,
         )
         self._db = db_proxy or ApiDbProxy()
 
@@ -44,12 +46,12 @@ class HistoricalFetcher:
             data = self._db.check_city_existence(city)
             coords = Coordinates(latitude=data.latitude, longitude=data.longitude)
             await self._service.ingest_data_for_city(city, coords)
-            self._backfill_uv_index(name, coords)
+            await asyncio.to_thread(self._backfill_uv_index, name, coords)
             return coords
         coords = await self._service.add_city_without_ingestion(city)
         await self._service.ingest_data_for_city(city, coords)
         logger.info("Historical data ingested for city %s", name)
-        self._backfill_uv_index(name, coords)
+        await asyncio.to_thread(self._backfill_uv_index, name, coords)
         return coords
 
     def _backfill_uv_index(self, name: str, coords: Coordinates) -> None:
@@ -89,3 +91,6 @@ class HistoricalFetcher:
                 )
                 updated += result.rowcount or 0
         logger.info("Backfilled uv_index_max for %s rows=%s", name, updated)
+
+    async def aclose(self) -> None:
+        await self._router.aclose()

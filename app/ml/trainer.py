@@ -29,6 +29,7 @@ class Trainer:
         self._registry = registry
         self._model_path = model_path
         self._training_registry = None
+        self._tasks: set[asyncio.Task] = set()
 
     def _runs(self) -> TrainingRegistry:
         if self._training_registry is None:
@@ -43,6 +44,27 @@ class Trainer:
             return self._registry.retraining
         self._registry.set_retraining(active)
         return active
+
+    async def reserve(self, trigger: str = "manual", scope: str = "full", city_id: int | None = None) -> dict:
+        return await asyncio.to_thread(
+            lambda: TrainingCoordinator().start_run(
+                trigger=trigger, scope=scope, city_id=city_id, execute=False
+            )
+        )
+
+    async def execute_reserved(self, run_id: int) -> None:
+        try:
+            await asyncio.to_thread(lambda: TrainingCoordinator().execute_run(run_id))
+            await self._registry.reload_active_from_store()
+        except Exception:
+            logger.exception("Training run %s failed", run_id)
+        finally:
+            self.is_running()
+
+    def schedule_reserved(self, run_id: int) -> None:
+        task = asyncio.create_task(self.execute_reserved(run_id))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def run(self, trigger: str = "manual", scope: str = "full", city_id: int | None = None) -> dict:
         """Launched by planner, POST /retrain, bootstrap or city onboarding."""

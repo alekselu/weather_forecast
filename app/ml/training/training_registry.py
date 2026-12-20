@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import threading
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Iterable
 
-from sqlalchemy import distinct, func, select
+from sqlalchemy import distinct, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.db.models.city import City
@@ -20,6 +22,9 @@ from app.db.session import get_db_connections
 from app.ml.training.city_trainer import TRAINING_SOURCES, training_conditions
 
 
+_LOCAL_EXECUTION_LOCK = threading.Lock()
+
+
 class DuplicateTrainingRun(Exception):
     """Raised when an equivalent training run is already active."""
 
@@ -27,6 +32,41 @@ class DuplicateTrainingRun(Exception):
 class TrainingRegistry:
     def __init__(self) -> None:
         self._conn = get_db_connections()
+
+    @contextmanager
+    def execution_lock(self, run_id: int):
+        """Own a run until its coordinator exits, including process crashes.
+
+        PostgreSQL advisory locks are released with their connection. Local
+        SQLite execution has one coordinator process and a thread-level lock.
+        """
+        engine = self._conn.engine
+        if engine.dialect.name == "postgresql":
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                args = {"namespace": 742305, "run_id": run_id}
+                acquired = conn.scalar(
+                    text("SELECT pg_try_advisory_lock(:namespace, :run_id)"), args
+                )
+                try:
+                    yield acquired
+                finally:
+                    if acquired:
+                        conn.execute(text("SELECT pg_advisory_unlock(:namespace, :run_id)"), args)
+        else:
+            acquired = _LOCAL_EXECUTION_LOCK.acquire(blocking=False)
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    _LOCAL_EXECUTION_LOCK.release()
+
+    @staticmethod
+    def _lock_publication(session) -> None:
+        dialect = session.get_bind().dialect.name
+        if dialect == "postgresql":
+            session.execute(text("SELECT pg_advisory_xact_lock(742305, 0)"))
+        elif dialect == "sqlite":
+            session.execute(text("BEGIN IMMEDIATE"))
 
     def create_run(
         self,
@@ -36,6 +76,7 @@ class TrainingRegistry:
         city_id: int | None = None,
     ) -> TrainingRun:
         with self._conn.session_scope() as session:
+            self._lock_publication(session)
             existing = session.query(TrainingRun).filter(
                 TrainingRun.status.in_(ACTIVE_RUN_STATUSES)
             )
@@ -166,46 +207,59 @@ class TrainingRegistry:
 
     def claim_task(self, task_id: int, worker: str, max_attempts: int) -> TrainingTask | None:
         with self._conn.session_scope() as session:
-            task = session.get(TrainingTask, task_id)
-            if task is None:
-                return None
-            if task.status == "succeeded":
+            stmt = (
+                update(TrainingTask)
+                .where(
+                    TrainingTask.id == task_id,
+                    TrainingTask.status == "pending",
+                    TrainingTask.attempt < max_attempts,
+                )
+                .values(
+                    status="running",
+                    attempt=TrainingTask.attempt + 1,
+                    worker=worker,
+                    started_at=datetime.utcnow(),
+                    finished_at=None,
+                    error=None,
+                )
+                .returning(TrainingTask)
+            )
+            task = session.execute(stmt).scalar_one_or_none()
+            if task is not None:
                 session.expunge(task)
-                return None
-            if task.attempt >= max_attempts and task.status == "failed":
-                session.expunge(task)
-                return None
-            task.status = "running"
-            task.attempt = int(task.attempt or 0) + 1
-            task.worker = worker
-            task.started_at = datetime.utcnow()
-            task.error = None
-            session.flush()
-            session.refresh(task)
-            session.expunge(task)
             return task
+
+    def task_succeeded(self, task_id: int) -> bool:
+        with self._conn.get_session() as session:
+            task = session.get(TrainingTask, task_id)
+            return task is not None and task.status == "succeeded"
 
     def complete_task(
         self,
         task_id: int,
         artifact_uri: str,
         metrics: dict | None = None,
+        attempt: int | None = None,
     ) -> None:
         with self._conn.session_scope() as session:
             task = session.get(TrainingTask, task_id)
             if task is None:
                 raise ValueError(f"Unknown task {task_id}")
+            if attempt is not None and (task.status != "running" or task.attempt != attempt):
+                raise RuntimeError(f"Stale training task completion: {task_id}")
             task.status = "succeeded"
             task.artifact_uri = artifact_uri
             task.metrics_json = json.dumps(metrics or {})
             task.finished_at = datetime.utcnow()
             task.error = None
 
-    def fail_task(self, task_id: int, error: str, max_attempts: int) -> None:
+    def fail_task(self, task_id: int, error: str, max_attempts: int, attempt: int | None = None) -> None:
         with self._conn.session_scope() as session:
             task = session.get(TrainingTask, task_id)
             if task is None:
                 raise ValueError(f"Unknown task {task_id}")
+            if attempt is not None and (task.status != "running" or task.attempt != attempt):
+                return
             task.error = error[:4000]
             task.finished_at = datetime.utcnow()
             if task.attempt < max_attempts:
@@ -213,7 +267,7 @@ class TrainingRegistry:
             else:
                 task.status = "failed"
 
-    def reset_stale_running_tasks(self, run_id: int) -> int:
+    def reset_stale_running_tasks(self, run_id: int, max_attempts: int = 3) -> int:
         """Return unfinished running tasks to pending after coordinator restart."""
         reset = 0
         with self._conn.session_scope() as session:
@@ -226,7 +280,8 @@ class TrainingRegistry:
                 .all()
             )
             for task in tasks:
-                task.status = "pending"
+                task.status = "pending" if task.attempt < max_attempts else "failed"
+                task.error = "Worker ended before reporting its result"
                 reset += 1
         return reset
 
@@ -248,8 +303,10 @@ class TrainingRegistry:
         checksum: str,
         metrics: dict | None,
         parent_version: str | None,
+        run_id: int | None = None,
     ) -> None:
         with self._conn.session_scope() as session:
+            self._lock_publication(session)
             session.query(ModelVersion).filter(ModelVersion.is_active.is_(True)).update(
                 {"is_active": False, "status": "retired"}
             )
@@ -285,6 +342,14 @@ class TrainingRegistry:
                 row.status = "active"
                 row.published_at = now
                 row.mae = mae
+
+            if run_id is not None:
+                run = session.get(TrainingRun, run_id)
+                if run is None or run.status != "aggregating":
+                    raise RuntimeError(f"Run {run_id} is not ready to publish")
+                run.status = "succeeded"
+                run.version_id = version_id
+                run.finished_at = now
 
     def get_active_version(self) -> ModelVersion | None:
         with self._conn.get_session() as session:
@@ -325,6 +390,9 @@ class TrainingRegistry:
 
     def rollback_to(self, version_id: str) -> ModelVersion:
         with self._conn.session_scope() as session:
+            self._lock_publication(session)
+            if session.query(TrainingRun).filter(TrainingRun.status.in_(ACTIVE_RUN_STATUSES)).first():
+                raise DuplicateTrainingRun("Cannot roll back while training is active")
             target = (
                 session.query(ModelVersion)
                 .filter(ModelVersion.version_id == version_id)

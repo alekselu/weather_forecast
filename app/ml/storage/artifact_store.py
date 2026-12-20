@@ -108,17 +108,6 @@ class LocalArtifactStore(ArtifactStore):
             version_dir / "meta.json",
             json.dumps(meta, indent=2, sort_keys=True).encode("utf-8"),
         )
-        # Compatibility copies for legacy loaders.
-        atomic_joblib_dump(ensemble, self.root / "ensemble.pkl")
-        atomic_write_bytes(
-            self.root / "meta.json",
-            json.dumps({"version": version_id, "checksum": checksum}).encode("utf-8"),
-        )
-        pointer = {"version_id": version_id, "checksum": checksum}
-        atomic_write_bytes(
-            self.root / "active.json",
-            json.dumps(pointer).encode("utf-8"),
-        )
         return str(pkl_path), checksum
 
     def load_ensemble(self, version_id: str) -> tuple[Any, dict]:
@@ -205,9 +194,6 @@ class MinioArtifactStore(ArtifactStore):
         version_dir = self._local._version_dir(version_id)
         self._put_file(f"versions/{version_id}/ensemble.pkl", version_dir / "ensemble.pkl")
         self._put_file(f"versions/{version_id}/meta.json", version_dir / "meta.json")
-        self._put_file("ensemble.pkl", self._local.root / "ensemble.pkl")
-        self._put_file("meta.json", self._local.root / "meta.json")
-        self._put_file("active.json", self._local.root / "active.json")
         return f"s3://{self.bucket}/versions/{version_id}/ensemble.pkl", checksum
 
     def load_ensemble(self, version_id: str) -> tuple[Any, dict]:

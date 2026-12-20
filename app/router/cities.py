@@ -11,13 +11,17 @@ router = APIRouter(prefix="/cities", tags=["cities"])
 
 
 async def _ingest_and_train_city(service: CityService, city: City, coords) -> None:
-    await service.ingest_data_for_city(city, coords)
     try:
         from app.db.utils import ApiDbProxy
         from app.main import trainer
 
         db_city = ApiDbProxy().check_city_existence(city)
-        await trainer.run_city(db_city.id, trigger="cities")
+        result = await trainer.reserve(trigger="cities", scope="city", city_id=db_city.id)
+        if result["status"] == "started":
+            await trainer.execute_reserved(result["run_id"])
+        else:
+            # Store observations even if another run currently owns publishing.
+            await service.ingest_data_for_city(city, coords)
     except Exception:
         import logging
 

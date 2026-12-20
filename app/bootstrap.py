@@ -13,6 +13,8 @@ from app.ml.storage.artifact_store import LocalArtifactStore, get_artifact_store
 from app.ml.training.coordinator import TrainingCoordinator
 from app.ml.training.historical_fetcher import HistoricalFetcher
 from app.ml.training.training_registry import TrainingRegistry
+from app.ml.training.keys import format_city_key
+from app.params import DAILY_PARAMS, HOURLY_PARAMS
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -22,31 +24,46 @@ DEFAULT_CITY = "Saint Petersburg"
 
 async def bootstrap(city_name: str = DEFAULT_CITY) -> None:
     store = get_artifact_store()
-    if isinstance(store, LocalArtifactStore):
-        legacy = store.import_legacy_if_needed()
-        if legacy:
-            logger.info("Imported legacy ensemble as version %s", legacy)
+    registry = TrainingRegistry()
+    coordinator = TrainingCoordinator(registry=registry, store=store)
+    await asyncio.to_thread(coordinator.recover_unfinished)
 
     db = ApiDbProxy()
     cities = db.get_all_cities()
-    fetcher = HistoricalFetcher()
-    if not cities:
-        logger.info("No cities in DB, ingesting %s", city_name)
-        await fetcher.ensure_city_history(city_name)
-    else:
-        for place in cities:
-            logger.info("Ensuring historical data for %s", place.city.name)
-            await fetcher.ensure_city_history(place.city.name)
+    active = registry.get_active_version()
+    if active and cities:
+        ensemble, _ = await asyncio.to_thread(store.load_ensemble, active.version_id)
+        # Already initialized deployments can be updated without downloading
+        # their history again. An old daily-only ensemble needs its hourly models.
+        if all(
+            any(ensemble.has_model(target, format_city_key(place.coords.latitude, place.coords.longitude)) for target in DAILY_PARAMS)
+            and any(ensemble.has_model(target, format_city_key(place.coords.latitude, place.coords.longitude)) for target in HOURLY_PARAMS)
+            for place in cities
+        ):
+            logger.info("Existing daily and hourly models are ready")
+            return
 
-    registry = TrainingRegistry()
-    coordinator = TrainingCoordinator(registry=registry, store=store)
-    coordinator.recover_unfinished()
+    if isinstance(store, LocalArtifactStore) and active is None:
+        legacy = store.import_legacy_if_needed()
+        if legacy:
+            logger.info("Imported legacy model artifact %s", legacy)
+
+    fetcher = HistoricalFetcher()
+    try:
+        if not cities:
+            await fetcher.ensure_city_history(city_name)
+        else:
+            for place in cities:
+                await fetcher.ensure_city_history(place.city.name)
+    finally:
+        await fetcher.aclose()
+
+    result = await asyncio.to_thread(coordinator.start_run, "full", "bootstrap")
+    logger.info("Bootstrap training result: %s", result)
+    if result["status"] not in ("succeeded", "already_running"):
+        raise RuntimeError(f"Bootstrap did not publish a model: {result}")
     if registry.get_active_version() is None:
-        logger.info("No active model version, starting initial training")
-        result = coordinator.start_run(scope="full", trigger="bootstrap", execute=True)
-        logger.info("Bootstrap training result: %s", result)
-    else:
-        logger.info("Active model version already present, skip initial training")
+        raise RuntimeError("Initial model is unavailable")
 
 
 def main() -> int:

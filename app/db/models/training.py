@@ -9,6 +9,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    text,
     UniqueConstraint,
     Index,
 )
@@ -40,6 +41,11 @@ class TrainingRun(Base):
     __table_args__ = (
         Index("ix_training_runs_status", "status"),
         Index("ix_training_runs_scope_city", "scope", "city_id"),
+        Index(
+            "uq_training_runs_single_active", text("(1)"), unique=True,
+            postgresql_where=text("status IN ('pending','running','aggregating')"),
+            sqlite_where=text("status IN ('pending','running','aggregating')"),
+        ),
     )
 
 
@@ -89,3 +95,11 @@ class ModelVersion(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     published_at = Column(DateTime, nullable=True)
     mae = Column(Float, nullable=True)
+
+    __table_args__ = (
+        Index(
+            "uq_model_versions_active", "is_active", unique=True,
+            postgresql_where=text("is_active = true"),
+            sqlite_where=text("is_active = 1"),
+        ),
+    )

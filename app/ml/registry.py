@@ -23,6 +23,7 @@ class ModelRegistry:
         self._active: Optional[ForecasterGate] = None
         self._staging: Optional[ForecasterGate] = None
         self._lock: asyncio.Lock = asyncio.Lock()
+        self._reload_lock: asyncio.Lock = asyncio.Lock()
         self._version: str = "none"
         self._retraining: bool = False
 
@@ -73,31 +74,38 @@ class ModelRegistry:
         from app.ml.storage.artifact_store import get_artifact_store
         from app.ml.training.training_registry import TrainingRegistry
 
-        try:
+        def read_candidate():
             training_registry = TrainingRegistry()
             active = training_registry.get_active_version()
-        except Exception:
-            logger.exception("Cannot read active model version from DB")
-            return False
-        if active is None:
-            return False
-        if active.version_id == self._version and self._active is not None:
-            return True
-        try:
+            if active is None:
+                return None
+            if active.version_id == self._version and self._active is not None:
+                return active.version_id, None
             store = get_artifact_store()
-            store.validate_ensemble(active.version_id)
-            ensemble, _meta = store.load_ensemble(active.version_id)
-        except Exception:
-            logger.exception(
-                "Failed to load model version %s; keeping current active model",
-                active.version_id,
-            )
-            return False
-        async with self._lock:
-            self._active = ensemble
-            self._version = active.version_id
-        logger.info("Inference replica switched to version=%s", active.version_id)
-        return True
+            meta = store.validate_ensemble(active.version_id)
+            if active.checksum and meta.get("checksum") != active.checksum:
+                raise ValueError(f"Database checksum differs for version {active.version_id}")
+            ensemble, _ = store.load_ensemble(active.version_id)
+            current = training_registry.get_active_version()
+            if current is None or current.version_id != active.version_id:
+                return None
+            return active.version_id, ensemble
+
+        async with self._reload_lock:
+            try:
+                candidate = await asyncio.to_thread(read_candidate)
+            except Exception:
+                logger.exception("Cannot load active model version; keeping current model")
+                return False
+            if candidate is None:
+                return False
+            version, ensemble = candidate
+            if ensemble is not None:
+                async with self._lock:
+                    self._active = ensemble
+                    self._version = version
+                logger.info("Inference replica switched to version=%s", version)
+            return True
 
     # ── Переобучение и атомарная подмена ───────────────────────────────────
     async def begin_retraining(self) -> bool:

@@ -211,7 +211,7 @@ async def get_forecast(
             coords = Coordinates(db_city.latitude, db_city.longitude)
         except ValueError:
             coords = await geocoder.fetch_location_from(City(city, country_code))
-    except LookupError as e:
+    except (LookupError, ValueError) as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Geocoder error: {e}")
@@ -240,21 +240,31 @@ async def get_forecast(
         city_key, daily_params + hourly_params
     ):
         try:
-            from app.db.utils import ApiDbProxy
-            from app.ml.training.historical_fetcher import HistoricalFetcher
+            from sqlalchemy.exc import IntegrityError
 
-            fetcher = HistoricalFetcher()
-            await fetcher.ensure_city_history(city, country_code)
-            db_city = ApiDbProxy().check_city_existence(City(city, country_code))
-            asyncio.create_task(trainer_state.run_city(db_city.id, trigger="forecast"))
+            proxy = ApiDbProxy()
+            place = City(city, country_code)
+            try:
+                db_city = proxy.check_city_existence(place)
+            except ValueError:
+                try:
+                    proxy.insert_city(place, coords)
+                except IntegrityError:
+                    # Another replica inserted the same unique city first.
+                    pass
+                db_city = proxy.check_city_existence(place)
+            result = await trainer_state.reserve(
+                trigger="forecast", scope="city", city_id=db_city.id
+            )
+            if result["status"] == "started":
+                trainer_state.schedule_reserved(result["run_id"])
+            detail = "Model for this city or requested parameter is not ready yet. Retry later."
         except Exception:
-            logger.exception("Failed to start training for new city %s", city)
-        raise HTTPException(
-            status_code=503,
-            detail="Model for this city is not ready yet. Training has been scheduled.",
-        )
+            logger.exception("Failed to schedule training for %s", city)
+            detail = "Model is unavailable and training could not be scheduled."
+        raise HTTPException(status_code=503, detail=detail)
     try:
-        payload: ForecastPayload = ml_client.sync_predict(predict_request, req)
+        payload: ForecastPayload = await asyncio.to_thread(ml_client.sync_predict, predict_request, req)
     except HTTPException:
         raise
     except httpx.HTTPStatusError as e:
@@ -275,14 +285,3 @@ async def get_forecast(
         payload=payload,
     )
 
-
-@app.post("/predict", response_model=PredictResponse)
-async def predict(req: PredictRequest, request: Request) -> PredictResponse:
-    print("Reached predict endpoint")
-    predictor = request.app.state.predictor
-    if not request.app.state.registry.is_ready():
-        raise HTTPException(status_code=503, detail="Model not loaded yet")
-    try:
-        return predictor.predict(req)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
