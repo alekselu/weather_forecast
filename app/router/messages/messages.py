@@ -82,9 +82,25 @@ class DataParams(ABC):
 
 @dataclass
 class DailyDataParams(DataParams):
-    temperature_2m_mean: float
-    temperature_2m_min: float
-    temperature_2m_max: float
+    temperature_2m_mean: float | None = None
+    temperature_2m_min: float | None = None
+    temperature_2m_max: float | None = None
+    apparent_temperature_mean: float | None = None
+    apparent_temperature_min: float | None = None
+    apparent_temperature_max: float | None = None
+    precipitation_sum: float | None = None
+    rain_sum: float | None = None
+    snowfall_sum: float | None = None
+    precipitation_hours: float | None = None
+    pressure_msl_mean: float | None = None
+    relative_humidity_2m_mean: float | None = None
+    wind_speed_10m_max: float | None = None
+    wind_gusts_10m_max: float | None = None
+    shortwave_radiation_sum: float | None = None
+    sunshine_duration: float | None = None
+    uv_index_max: float | None = None
+    daylight_duration: float | None = None
+    weather_code: int | None = None
 
     @classmethod
     def time_period(cls) -> TimePeriod:
@@ -94,7 +110,17 @@ class DailyDataParams(DataParams):
 # Maybe will be used later
 @dataclass
 class HourlyDataParams(DataParams):
-    temperature_2m: float
+    temperature_2m: float | None = None
+    relative_humidity_2m: float | None = None
+    precipitation: float | None = None
+    rain: float | None = None
+    snowfall: float | None = None
+    surface_pressure: float | None = None
+    wind_speed_10m: float | None = None
+    wind_direction_10m: float | None = None
+    wind_gusts_10m: float | None = None
+    cloud_cover: float | None = None
+    shortwave_radiation: float | None = None
 
     @classmethod
     def time_period(cls) -> TimePeriod:

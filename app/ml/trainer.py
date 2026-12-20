@@ -36,12 +36,12 @@ class Trainer:
         return self._training_registry
 
     def is_running(self) -> bool:
-        if self._registry.retraining:
-            return True
         try:
-            return self._runs().has_active_run()
+            if self._runs().has_active_run():
+                return True
         except Exception:
             return self._registry.retraining
+        return False
 
     async def run(self, trigger: str = "manual", scope: str = "full", city_id: int | None = None) -> dict:
         """Launched by planner, POST /retrain, bootstrap or city onboarding."""

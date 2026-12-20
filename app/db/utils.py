@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from sqlalchemy import inspect, func
 from typing import Dict, Any
 from app.db.session import ConnectionParams, get_db_connections
@@ -13,7 +13,6 @@ from app.router.messages.messages import (
 )
 from app.db.models.city import City as CityTable
 from app.db.models.weather_daily import WeatherDaily
-from datetime import date
 from pathlib import Path
 import pandas as pd
 
@@ -143,27 +142,41 @@ class ApiDbProxy:
             )
 
         with self.connection.get_session() as session:
-            weather_list: list[TableType] = []
+            written = 0
 
             for data in response.data.data:
                 table: TableType = self._from_time_period_to_table_type(
                     data.data_params.time_period()
                 )
-
-                weather = table(
-                    city_id=db_city.id,
+                values = {
+                    "city_id": db_city.id,
                     **self._convert_request_params_to_db_format(data.params),
                     **data.data_params.to_dict(),
+                }
+                raw_date = values["date"]
+                if isinstance(raw_date, str):
+                    values["date"] = date.fromisoformat(raw_date[:10])
+                elif isinstance(raw_date, datetime):
+                    values["date"] = raw_date.date()
+                existing = (
+                    session.query(table)
+                    .filter_by(city_id=db_city.id, date=values["date"])
+                    .one_or_none()
                 )
-
-                weather_list.append(weather)
-
-            session.add_all(weather_list)
+                if existing is None:
+                    session.add(table(**values))
+                else:
+                    for key, value in values.items():
+                        if key in {"city_id", "date"}:
+                            continue
+                        if value is not None:
+                            setattr(existing, key, value)
+                written += 1
 
             try:
                 session.commit()
                 logger.info(
-                    f"Successfully inserted {len(weather_list)} records for city {city}"
+                    f"Successfully upserted {written} records for city {city}"
                 )
             except Exception as e:
                 session.rollback()

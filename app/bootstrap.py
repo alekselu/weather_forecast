@@ -29,10 +29,14 @@ async def bootstrap(city_name: str = DEFAULT_CITY) -> None:
 
     db = ApiDbProxy()
     cities = db.get_all_cities()
+    fetcher = HistoricalFetcher()
     if not cities:
         logger.info("No cities in DB, ingesting %s", city_name)
-        fetcher = HistoricalFetcher()
         await fetcher.ensure_city_history(city_name)
+    else:
+        for place in cities:
+            logger.info("Ensuring historical data for %s", place.city.name)
+            await fetcher.ensure_city_history(place.city.name)
 
     registry = TrainingRegistry()
     coordinator = TrainingCoordinator(registry=registry, store=store)

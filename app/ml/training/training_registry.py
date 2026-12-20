@@ -15,6 +15,7 @@ from app.db.models.training import (
     TrainingRun,
     TrainingTask,
 )
+from app.db.models.weather_daily import WeatherDaily
 from app.db.session import get_db_connections
 from app.params import DAILY_PARAMS
 
@@ -123,6 +124,23 @@ class TrainingRegistry:
         with self._conn.session_scope() as session:
             for city in cities:
                 for target in sorted(DAILY_PARAMS):
+                    column = getattr(WeatherDaily, target, None)
+                    if column is not None:
+                        city_rows = (
+                            session.query(WeatherDaily)
+                            .filter(WeatherDaily.city_id == city.id)
+                            .count()
+                        )
+                        rows = (
+                            session.query(WeatherDaily)
+                            .filter(
+                                WeatherDaily.city_id == city.id,
+                                column.isnot(None),
+                            )
+                            .count()
+                        )
+                        if city_rows > 0 and rows < 14:
+                            continue
                     task = TrainingTask(
                         run_id=run_id,
                         city_id=city.id,

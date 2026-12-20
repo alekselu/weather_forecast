@@ -16,6 +16,10 @@ spec:
         spec:
           restartPolicy: OnFailure
           serviceAccountName: weather-trainer
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
           containers:
             - name: coordinator
               image: weather-forecast-api:local
@@ -80,6 +84,10 @@ spec:
         spec:
           restartPolicy: OnFailure
           serviceAccountName: weather-trainer
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
           containers:
             - name: recover
               image: weather-forecast-api:local

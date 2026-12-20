@@ -19,6 +19,7 @@ from app.ml.training.coordinator import TrainingCoordinator
 from app.ml.training.keys import format_city_key
 from app.ml.training.training_registry import DuplicateTrainingRun, TrainingRegistry
 from app.params import DAILY_PARAMS
+from app.router.messages.messages import DailyDataParams
 
 
 class DummyModel:
@@ -174,6 +175,12 @@ def test_partial_run_does_not_publish(sqlite_env):
         coordinator.execute_run(run.id)
     assert registry.get_active_version().version_id == "v1"
     assert registry.get_run(run.id).status == "failed"
+
+
+def test_daily_ingest_covers_training_targets():
+    fields = set(DailyDataParams.field_names())
+    missing = set(DAILY_PARAMS) - fields
+    assert not missing
 
 
 def test_atomic_local_write(tmp_path):

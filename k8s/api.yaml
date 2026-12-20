@@ -19,6 +19,10 @@ spec:
         app: api
     spec:
       serviceAccountName: weather-api
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
       containers:
         - name: api
           image: weather-forecast-api:local

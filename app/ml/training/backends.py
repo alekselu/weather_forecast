@@ -112,6 +112,13 @@ class KubernetesTrainingBackend:
                     spec=client.V1PodSpec(
                         restart_policy="Never",
                         service_account_name="weather-trainer",
+                        tolerations=[
+                            client.V1Toleration(
+                                key="node-role.kubernetes.io/control-plane",
+                                operator="Exists",
+                                effect="NoSchedule",
+                            )
+                        ],
                         containers=[
                             client.V1Container(
                                 name="trainer",

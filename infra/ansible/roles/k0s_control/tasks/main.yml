@@ -53,6 +53,13 @@
   until: k0s_ready.rc == 0
   changed_when: false
 
+- name: Allow workloads on the control-plane worker
+  ansible.builtin.command: >
+    k0s kubectl taint nodes --all node-role.kubernetes.io/control-plane:NoSchedule-
+  register: untaint_cp
+  changed_when: "'untainted' in (untaint_cp.stdout | default(''))"
+  failed_when: false
+
 - name: Create worker join token
   ansible.builtin.command: k0s token create --role=worker --expiry=24h
   register: worker_token

@@ -19,12 +19,12 @@
 ## Ограничения стенда
 
 - Magnum в каталоге OpenStack нет, поэтому кластер собирается на k0s.
-- На 13.12.2026 оставался один свободный floating IP; квоты нужно перепроверять перед apply.
-- Существующие машины `anemia-k8s` и `automl-server` не используются и не изменяются.
+- Свободных floating IP нет; доступ к стенду через VPN и SSH jump.
+- На этом облаке для pod-сети между нодами потребовалось отключить Neutron port security.
+- Существующие машины `anemia-k8s` и `automl-server` не изменяются; jump использует `anemia-k8s`.
 - Учётные данные OpenStack/VPN/SSH переиспользуются с диска и не хранятся в Git.
+- Живой стенд: 2 ноды, без третьей VM.
 
 ## Проверка масштабируемости
 
-Сравните время одного набора city × target при `TRAINING_PARALLELISM=1` и `TRAINING_PARALLELISM=N`. Имеет смысл только при реальном обучении SARIMAX, а не на mock-задачах.
-
-Если OpenStack временно недоступен, локально проверяются unit-тесты coordinator, duplicate lock, merge/rollback и Docker Compose.
+20.12.2026 на живом стенде один набор city × 13 daily targets обучался 146 с при parallelism 1 и 91 с при parallelism 2. Подробности и остальные сценарии ТЗ: [`docs/verification-report.md`](verification-report.md).

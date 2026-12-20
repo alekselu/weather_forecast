@@ -59,7 +59,13 @@ class TrainingCoordinator:
         return {"status": "started", "run_id": run.id}
 
     def recover_unfinished(self) -> None:
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        stale_after = max(300, int(settings.TRAINING_TASK_TIMEOUT_SEC))
         for run in self.registry.unfinished_runs():
+            started = run.started_at or run.created_at
+            if started is not None and (now - started).total_seconds() < stale_after:
+                logger.info("Skip recover for active training run %s", run.id)
+                continue
             logger.info("Recovering unfinished training run %s", run.id)
             self.registry.reset_stale_running_tasks(run.id)
             self.execute_run(run.id)
