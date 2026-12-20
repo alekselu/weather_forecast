@@ -38,6 +38,7 @@ class SARIMAXForecaster(ForecastModel):
 
     def fit(self, X, y):
         X, y = self._prepare(X, y)
+        print(f"{X.shape = }, {y.shape = }")
         self.model = SARIMAX(
             endog=y,
             exog=X,

@@ -7,6 +7,7 @@ joblib
 geopy
 pytest
 pytest-asyncio
+asyncio
 anyio
 aiohttp
 alembic
@@ -25,8 +26,8 @@ scikit-learn
 xgboost
 optuna
 statsmodels
-
-
+python-dateutil
+argparse
 
 black
 isort

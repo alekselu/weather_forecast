@@ -55,11 +55,9 @@ const FORECAST_FIELDS = {
     { name: 'temperature_2m_max', label: 'Максимум' },
     { name: 'temperature_2m_min', label: 'Минимум' },
     { name: 'precipitation_sum', label: 'Осадки' },
-    { name: 'weather_code', label: 'Код погоды' },
   ],
   hourly: [
     { name: 'temperature_2m', label: 'Температура' },
-    { name: 'apparent_temperature', label: 'Ощущается' },
     { name: 'precipitation', label: 'Осадки' },
     { name: 'relative_humidity_2m', label: 'Влажность' },
     { name: 'wind_speed_10m', label: 'Ветер' },
@@ -100,7 +98,6 @@ const TEMPERATURE_SERIES = {
   ],
   hourly: [
     { key: 'temperature_2m', name: 'Температура', color: '#0f766e' },
-    { key: 'apparent_temperature', name: 'Ощущается', color: '#b45309' },
   ],
 }
 
