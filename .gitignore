@@ -7,8 +7,8 @@ __*pycache__*
 .github
 .refact
 *.pkl
-models/
-ml_models/
+/models/
+/ml_models/
 .pytest_cache
 .pytest_weather.db
 tests/.models/
