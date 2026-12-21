@@ -11,6 +11,24 @@ Pipeline Job запускает существующие Terraform- и Ansible-�
 
 Jenkins controller может находиться на другом компьютере. Агенту нужен доступ к OpenStack, Docker и внешним источникам пакетов и образов. Для демонстрации на локальном Jenkins допустимо назначить метку `weather-openstack` его встроенной ноде, если сам Jenkins работает в Linux/WSL под доверенным пользователем.
 
+Если Jenkins работает на `127.0.0.1:18088` внутри WSL, а Windows не перенаправляет localhost автоматически, используйте локальный TCP relay. Для него нужны Python 3 в Windows и `nc` в Ubuntu.
+
+```powershell
+python scripts/jenkins-wsl-relay.py --distribution Ubuntu
+```
+
+Откройте http://127.0.0.1:18088/. Relay принимает подключения только с Windows loopback и передаёт их на WSL loopback.
+
+### Локальная установка на компьютере для демонстрации
+
+Jenkins LTS установлен в Ubuntu WSL в `~/.local/share/weather-jenkins/`. Job `weather-forecast-deploy` настроена на локальный Git-репозиторий и ветку `codex/jenkins-openstack-deploy`. Учётные данные внесены в Jenkins Credentials Store с согласия владельца.
+
+- [Открыть Job](http://127.0.0.1:18088/job/weather-forecast-deploy/)
+- Пользователь Jenkins — `admin`. Пароль хранится в локальном файле `~/.local/share/weather-jenkins/home/local-admin-password` с правами 600. Для просмотра выполните в WSL `cat ~/.local/share/weather-jenkins/home/local-admin-password`.
+- Для запуска controller после перезагрузки выполните в WSL `~/.local/share/weather-jenkins/start.sh`. При необходимости запустите relay из Windows приведённой выше командой.
+
+Первый реальный запуск Job с `PREFLIGHT_ONLY=true` получил квоты OpenStack через VPN. Проверка образов завершилась ошибкой, поскольку Docker daemon недоступен и архивы приложения отсутствуют в workspace. Облачные VM в этом запуске не создавались.
+
 ## 2. Credentials
 
 В Jenkins откройте **Manage Jenkins → Credentials** и добавьте:
