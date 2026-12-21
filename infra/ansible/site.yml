@@ -2,6 +2,13 @@
 - name: Prepare all cluster nodes
   hosts: k0s_cluster
   become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Wait for SSH before gathering facts
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+    - name: Gather facts after SSH is ready
+      ansible.builtin.setup:
   roles:
     - common
 

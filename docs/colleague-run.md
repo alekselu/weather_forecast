@@ -26,40 +26,41 @@ data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC
 
 ## Быстрая проверка уже поднятого стенда
 
-На 20.12.2026 стенд был живой:
+На 21.12.2026 стенд живой:
 
 - frontend: NodePort `30080`, путь `/weather-forecast/`
 - API: `/forecast`, `/health`, `/ready`, `/live`
-- control plane k0s: `weather-forecast-worker-2` / `192.168.24.155`
-- worker: `weather-forecast-cp` / `192.168.24.49`
+- control plane k0s: `weather-forecast-cp` / `192.168.24.34`
+- worker: `weather-forecast-worker-1` / `192.168.24.64`
+- Calico VXLAN, Neutron port security включён
 
-Floating IP нет. На Windows сначала импортируйте профиль `C:\WORK\cloud-project\anemia-for-colleague\vpn\student.ovpn` и подключитесь. Для проверки Keystone и уже работающего API из выбранной Ubuntu WSL:
+Floating IP нет. Internal IP в этой среде открывались напрямую при VPN. Для проверки Keystone и API:
 
 ```powershell
-$env:WEATHER_ENDPOINT = "http://192.168.24.155:30080"
+$env:WEATHER_ENDPOINT = "http://192.168.24.34:30080"
 .\deploy.ps1 -Command check -Distribution Ubuntu -CloudProjectEnv "C:\WORK\cloud-project\.env"
 ```
 
-Эта команда не создаёт облачных ресурсов. Для прямого доступа к UI откройте http://192.168.24.155:30080/weather-forecast/. Дальше можно проверить internal IP control plane:
+Эта команда не создаёт облачных ресурсов. UI: http://192.168.24.34:30080/weather-forecast/
 
 ```bash
-curl -sS -m 10 http://192.168.24.155:30080/ready
-curl -sS -m 10 -o /dev/null -w "%{http_code}\n" http://192.168.24.155:30080/weather-forecast/
-curl -sS -m 20 "http://192.168.24.155:30080/forecast?city=Saint%20Petersburg&params=temperature_2m_mean&start_date=2026-12-21&end_date=2026-12-21"
+curl -sS -m 10 http://192.168.24.34:30080/ready
+curl -sS -m 10 -o /dev/null -w "%{http_code}\n" http://192.168.24.34:30080/weather-forecast/
+DAY=$(date -d tomorrow +%F)
+curl -sS -m 20 "http://192.168.24.34:30080/forecast?city=Saint%20Petersburg&params=temperature_2m_mean&params=rain_sum&params=temperature_2m&params=rain&start_date=${DAY}&end_date=${DAY}"
 ```
 
-Ожидается `/ready` = 200 и `"model_loaded": true`. Для `/forecast` обязательны `start_date` и `end_date` либо устаревший параметр `time`.
+Ожидается `/ready` = 200 и `"model_loaded": true`. Для `/forecast` нужны `start_date` и `end_date`, плюс hourly-параметры, если проверяется почасовой прогноз.
 
-Если internal IP с вашей машины не открывается, зайдите через jump и проверьте уже на control plane:
+Если internal IP не открывается, зайдите через jump:
 
 ```bash
-# подставьте свой jump host и ключ; ключ в Git не хранится
-ssh -J ubuntu@<jump-host> ubuntu@192.168.24.155
+ssh -i /path/to/private-key -o IdentitiesOnly=yes -J ubuntu@185.216.204.167 ubuntu@192.168.24.34
 curl -sS http://127.0.0.1:30080/ready
 sudo k0s kubectl -n weather-forecast get pods,jobs,cronjobs
 ```
 
-На живом стенде не запускайте `terraform apply` без необходимости: в локальном state может остаться удалённый `weather-forecast-worker-1`, и apply попытается создать его снова.
+Приёмка готовой системы без повторного deploy: [`docs/acceptance-run.md`](acceptance-run.md), показ команд: [`docs/demo-run.md`](demo-run.md).
 
 ## Локальный запуск без OpenStack
 

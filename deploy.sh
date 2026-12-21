@@ -179,6 +179,8 @@ terraform_arguments() {
   [[ -z "${ASSIGN_FLOATING_IP:-}" ]] || TF_ARGS+=(-var "assign_floating_ip=$ASSIGN_FLOATING_IP")
   [[ -z "${OS_IMAGE_NAME:-}" ]] || TF_ARGS+=(-var "image_name=$OS_IMAGE_NAME")
   [[ -z "${NAME_PREFIX:-}" ]] || TF_ARGS+=(-var "name_prefix=$NAME_PREFIX")
+  [[ -z "${CONTROL_FLAVOR:-}" ]] || TF_ARGS+=(-var "control_flavor=$CONTROL_FLAVOR")
+  [[ -z "${WORKER_FLAVOR:-}" ]] || TF_ARGS+=(-var "worker_flavor=$WORKER_FLAVOR")
 }
 
 write_inventory() {

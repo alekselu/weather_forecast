@@ -20,10 +20,10 @@
 
 - Magnum в каталоге OpenStack нет, поэтому кластер собирается на k0s.
 - Свободных floating IP нет; доступ к стенду через VPN и SSH jump.
-- На этом облаке для pod-сети между нодами старого стенда потребовался сетевой workaround. Для новых кластеров предусмотрен Calico VXLAN с сохранением Neutron port security.
+- Текущий стенд 21.12.2026 использует Calico VXLAN и включённую Neutron port security. Старый стенд с kube-router требовал отдельный сетевой workaround.
 - Существующие машины `anemia-k8s` и `automl-server` не изменяются; jump использует `anemia-k8s`.
 - Учётные данные OpenStack/VPN/SSH переиспользуются с диска и не хранятся в Git.
-- Живой стенд: 2 ноды, без третьей VM.
+- Живой стенд: 2 ноды, `weather-forecast-cp` (`192.168.24.34`) и `weather-forecast-worker-1` (`192.168.24.64`).
 
 ## Проверка масштабируемости
 

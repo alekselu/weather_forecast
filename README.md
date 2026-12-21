@@ -2,14 +2,14 @@
 
 Сервис прогноза погоды: FastAPI, PostgreSQL, SARIMAX, React. Локально запускается через Docker Compose. Для OpenStack есть single-click развёртывание в Kubernetes (k0s) через Terraform и Ansible.
 
-Коллеге для проверки стенда и повторного запуска: [`docs/colleague-run.md`](docs/colleague-run.md).
+Коллеге для проверки стенда и повторного запуска: [`docs/colleague-run.md`](docs/colleague-run.md). Приёмка уже развёрнутой системы: [`docs/acceptance-run.md`](docs/acceptance-run.md). Сценарий показа: [`docs/demo-run.md`](docs/demo-run.md).
 
 ## Запуск для проверки
 
 Краткий порядок для коллеги:
 
 1. Подключить OpenVPN и проверить Keystone.
-2. Для уже поднятого стенда открыть `http://192.168.24.155:30080/weather-forecast/` и `/ready`. Если internal IP недоступен, использовать SSH jump.
+2. Для уже поднятого стенда открыть `http://192.168.24.34:30080/weather-forecast/` и `/ready`. Если internal IP недоступен, использовать SSH jump.
 3. Для локальной разработки: `docker compose up --build`.
 4. Для нового OpenStack-развёртывания: `./deploy.sh deploy` или `.\deploy.ps1 -Command deploy`.
 
@@ -102,6 +102,8 @@ data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC
 
 Новый кластер использует Calico VXLAN с сохранением Neutron port security. Системные образы k0s загружаются в airgap bundle до создания VM. [Сеть k0s](https://docs.k0sproject.io/head/networking/), [поставка системных образов](https://docs.k0sproject.io/v1.34.7%2Bk0s.0/airgap-install/). Для существующего кластера с другой CNI требуется отдельная миграция, update её не переключает.
 
+`deploy.sh` перед созданием VM собирает `.deploy/k0s-images.tar`. На новой ноде без этого архива Ansible останавливается: при закрытых публичных реестрах k0s иначе не получит системные образы. На уже установленном кластере отсутствие локального bundle не блокирует update. Flavor задаётся переменными `CONTROL_FLAVOR` и `WORKER_FLAVOR` (по умолчанию `m1.medium`). Если Nova отвечает `No valid host was found`, можно повторить запуск с `m1.small`.
+
 Перед первым `apply` проверьте квоты, floating IP, flavor и сеть `student-net`. Чужие VM, security groups и FIP не изменяются.
 
 ## Single-click deployment
@@ -114,7 +116,7 @@ Windows:
 # Один раз установить инструменты
 .\deploy.ps1 -Command setup -Distribution Ubuntu
 # Подключить OpenVPN и проверить доступность уже работающего стенда
-$env:WEATHER_ENDPOINT = "http://192.168.24.155:30080"
+$env:WEATHER_ENDPOINT = "http://192.168.24.34:30080"
 .\deploy.ps1 -Command check -CloudProjectEnv "C:\WORK\cloud-project\.env"
 # Для новой инфраструктуры после проверки
 .\deploy.ps1 -Command deploy -CloudProjectEnv "C:\WORK\cloud-project\.env"
@@ -138,6 +140,7 @@ make deploy
 ./deploy.sh update
 WORKERS=3 ./deploy.sh scale
 ./deploy.sh destroy
+CONTROL_FLAVOR=m1.small WORKER_FLAVOR=m1.small WORKERS=1 ./deploy.sh deploy
 ```
 
 Повторный `deploy`/`update` обновляет образы и манифесты и сохраняет PVC PostgreSQL и MinIO. `destroy` работает с ресурсами текущего Terraform state. Уменьшение числа worker VM требует переноса node-local PVC и drain нод.

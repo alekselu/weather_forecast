@@ -26,6 +26,9 @@ if ($SshKeyPath) { $arguments += "SSH_KEY_PATH=$SshKeyPath" }
 if ($JumpHost) { $arguments += "SSH_JUMP_HOST=$JumpHost" }
 if ($JumpUser) { $arguments += "SSH_JUMP_USER=$JumpUser" }
 if ($env:WEATHER_ENDPOINT) { $arguments += "WEATHER_ENDPOINT=$env:WEATHER_ENDPOINT" }
+if ($env:CONTROL_FLAVOR) { $arguments += "CONTROL_FLAVOR=$env:CONTROL_FLAVOR" }
+if ($env:WORKER_FLAVOR) { $arguments += "WORKER_FLAVOR=$env:WORKER_FLAVOR" }
+if ($env:NAME_PREFIX) { $arguments += "NAME_PREFIX=$env:NAME_PREFIX" }
 $arguments += @("bash", "./deploy.sh", $Command)
 & wsl.exe @arguments
 exit $LASTEXITCODE

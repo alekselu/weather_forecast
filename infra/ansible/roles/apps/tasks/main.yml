@@ -135,3 +135,10 @@
   register: smoke_fallback
   until: smoke_fallback.status == 200
   when: smoke.status | default(0) != 200
+  failed_when: false
+
+- name: Fail deploy when inference is not ready
+  ansible.builtin.assert:
+    that:
+      - (smoke.status | default(0) == 200) or (smoke_fallback.status | default(0) == 200)
+    fail_msg: "API /ready did not return HTTP 200 with a loaded model. Check the bootstrap Job and weather-train pods."
