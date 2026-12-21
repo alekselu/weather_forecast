@@ -1,6 +1,7 @@
 ---
 - name: Prepare all cluster nodes
   hosts: k0s_cluster
+  tags: [cluster]
   become: true
   gather_facts: false
   pre_tasks:
@@ -14,18 +15,21 @@
 
 - name: Install k0s control plane
   hosts: control
+  tags: [cluster]
   become: true
   roles:
     - k0s_control
 
 - name: Join k0s workers
   hosts: workers
+  tags: [cluster]
   become: true
   roles:
     - k0s_worker
 
 - name: Configure storage, images and application
   hosts: control
+  tags: [application]
   become: true
   pre_tasks:
     - name: Wait for cluster nodes

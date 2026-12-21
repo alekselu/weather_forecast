@@ -108,6 +108,8 @@ data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC
 
 ## Single-click deployment
 
+Можно также запускать развёртывание из Jenkins через Pipeline Job с параметрами, отдельными этапами Terraform и Ansible, проверкой прогноза и журналом запуска. Инструкция: [Jenkins deployment](docs/jenkins-deployment.md).
+
 Требования: Ubuntu WSL или Linux, Python 3 с venv, SSH, curl и Docker. Команда setup устанавливает Terraform и Ansible в пользовательский каталог `~/.local/share/weather-forecast-tools`; deploy автоматически использует эти инструменты. При отключённом Docker положите полный набор tar-архивов в `.deploy/images/`.
 
 Windows:

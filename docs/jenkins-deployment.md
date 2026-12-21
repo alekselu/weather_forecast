@@ -1,0 +1,88 @@
+# Single-click deployment через Jenkins
+
+Pipeline Job запускает существующие Terraform- и Ansible-конфигурации из корневого `Jenkinsfile`. Кнопка **Build with Parameters → Build** запускает полный цикл.
+
+## 1. Подготовка Jenkins и агента
+
+1. Установите Jenkins LTS с плагинами Pipeline, Git, Credentials Binding, Timestamper и Pipeline: Stage View.
+2. Создайте постоянный Linux-агент с меткой `weather-openstack` и одним executor. Для Windows можно использовать агент в Ubuntu WSL под пользователем, который уже запускает деплой из терминала.
+3. На агенте должны работать Bash, SSH, Git, Python 3 с venv, curl, Docker и VPN-доступ к Keystone и внутренним адресам OpenStack. Terraform и Ansible устанавливает существующий `deploy.sh setup` в пользовательский каталог во время Preflight. Если Docker недоступен, допускаются заранее подготовленные архивы в `.deploy/images/` рабочего каталога Job.
+4. Подключите OpenVPN на Windows или Linux до запуска Job. Проверяйте доступность Keystone **с агента**, на котором выполняется Pipeline. При необходимости укажите параметр `SSH_JUMP_HOST`.
+
+Jenkins controller может находиться на другом компьютере. Агенту нужен доступ к OpenStack, Docker и внешним источникам пакетов и образов. Для демонстрации на локальном Jenkins допустимо назначить метку `weather-openstack` его встроенной ноде, если сам Jenkins работает в Linux/WSL под доверенным пользователем.
+
+## 2. Credentials
+
+В Jenkins откройте **Manage Jenkins → Credentials** и добавьте:
+
+| ID | Тип | Значение |
+|---|---|---|
+| `weather-openstack-env` | Secret file | Файл с OpenStack-переменными из соседнего `cloud-project/.env`: `OS_AUTH_URL`, `OS_USERNAME`, `OS_PASSWORD`, `OS_PROJECT_NAME`, параметры домена и при необходимости сети/ключа. |
+| `weather-openstack-ssh-key` | SSH Username with private key | Приватный SSH-ключ OpenStack, пользователь `ubuntu`. Ключ должен поддерживать неинтерактивный запуск. |
+
+Pipeline передаёт пути к временным защищённым файлам через `CLOUD_PROJECT_ENV` и `SSH_KEY_PATH`. Используйте доверенный исходный код Job и credentials только для него. Не добавляйте секреты в Git или параметры Job.
+
+Если нужен доступ к приватному Git-репозиторию, добавьте отдельные SCM credentials при настройке Job.
+
+## 3. Создание Pipeline Job
+
+1. В Jenkins выберите **New Item → Pipeline**, имя `weather-forecast-deploy`.
+2. В разделе **Pipeline** выберите **Pipeline script from SCM**.
+3. SCM — Git, URL — `https://github.com/alekselu/weather_forecast.git`.
+4. Branch Specifier — ветка с этим `Jenkinsfile` (после объединения `*/feat/openstack-k8s-deploy`).
+5. Script Path — `Jenkinsfile`. Нажмите **Save**.
+
+При создании Job через UI первый **Build Now** загружает параметры из Jenkinsfile и выполняет полный деплой со стандартными значениями. После этого доступна кнопка **Build with Parameters**. Для первого запуска используйте стандартные значения либо задайте параметры Job заранее:
+
+| Параметр | По умолчанию | Назначение |
+|---|---|---|
+| `NAME_PREFIX` | `weather-jenkins` | Отдельный OpenStack-кластер и Terraform state. |
+| `WORKERS` | `1` | Количество worker VM. |
+| `CONTROL_FLAVOR` | `m1.medium` | Flavor control plane. |
+| `WORKER_FLAVOR` | `m1.small` | Flavor worker. |
+| `SSH_JUMP_HOST` | пусто | Jump host, если прямой SSH через VPN недоступен. |
+| `PREFLIGHT_ONLY` | false | Проверка окружения и квот без создания VM, если включена. |
+
+При ограниченных квотах можно начать с Preflight. По умолчанию Job создаёт отдельный кластер с префиксом `weather-jenkins`. Для повторного запуска используйте тот же префикс, ключ и flavor. Уменьшение количества worker VM блокируется при наличии сохранённого состояния.
+
+## 4. Terraform state и перезапуски
+
+Состояние хранится на постоянном агенте вне checkout, по умолчанию:
+
+```text
+~/.local/state/weather-forecast/terraform/weather-jenkins.tfstate
+```
+
+Для другого расположения определите на агенте абсолютную переменную `WEATHER_TF_STATE_DIR`. Каталог должен сохраняться после очистки workspace, обновления Jenkins и повторных запусков Job. Сделайте закрытую резервную копию state; в архивы Jenkins state не включается.
+
+Обычные команды `deploy.sh deploy` и `deploy.sh update` сохраняют прежние пути состояния. Для управления кластером Jenkins из CLI указывайте те же `NAME_PREFIX`, `WEATHER_TF_STATE_DIR`, SSH-ключ и OpenStack credentials. Если в OpenStack уже есть ресурсы выбранного префикса, восстановите соответствующий state до первого запуска Job. Preflight обнаруживает существующие VM или security group при отсутствии файла state и останавливает запуск.
+
+Одна Job выполняется последовательно, даже если нажать Build несколько раз. Используйте один экземпляр Job и постоянный агент для управления конкретным префиксом.
+
+## 5. Результат и логи
+
+В Pipeline Stage View отображаются этапы и их статусы:
+
+1. **Preflight** — инструменты, SSH-ключ, VPN, квоты OpenStack и доступность Docker или готовых образов.
+2. **Build and airgap artifacts** — сборка/проверка образов и системного k0s bundle.
+3. **Terraform infrastructure** — terraform init/apply и inventory.
+4. **Ansible Kubernetes cluster** — подготовка VM, k0s и регистрация worker nodes.
+5. **Application, migrations and training** — PostgreSQL, MinIO, frontend, API, миграции и первичное обучение.
+6. **Verify forecast and readiness** — список нод и ресурсов Kubernetes, активная модель, daily/hourly прогноз и доступность frontend.
+
+В **Console Output** доступны stdout/stderr Terraform, Ansible, Docker и проверок с временными отметками. При ошибке этап и Job завершаются со статусом FAILURE; при прерывании — ABORTED. Последующие этапы автоматически пропускаются. Состояние Terraform сохраняется для исправления и повторного запуска.
+
+После успешного полного запуска в **Artifacts** появляется файл с адресами frontend, forecast и readiness. Он содержит только адреса сервисов. Логи остаются в Console Output с историей последних 20 запусков.
+
+При успешном `PREFLIGHT_ONLY` дальнейшие этапы помечены skipped. Для настоящего деплоя запустите Job с выключенной опцией.
+
+## 6. Проверки без OpenStack
+
+```bash
+bash -n deploy.sh
+bash tests/deploy/test_jenkins_stages.sh
+```
+
+Для Jenkinsfile используйте Declarative Pipeline Linter вашего Jenkins. Синтаксис Ansible и состав этапов можно проверять командами `ansible-playbook --syntax-check` и `--list-tasks --tags cluster` / `--tags application`.
+
+Подробнее: [Jenkins Pipeline](https://www.jenkins.io/doc/book/pipeline/syntax/), [Jenkins Agents](https://www.jenkins.io/doc/book/using/using-agents/), [Jenkins Credentials](https://www.jenkins.io/doc/book/using/using-credentials/).
