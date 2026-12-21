@@ -62,7 +62,7 @@ bash scripts/acceptance/02-verify-stand.sh
 
 Успех: `STEP 02-verify-stand PASSED`.
 
-Подробный сценарий показа: [`docs/demo-run.md`](demo-run.md).
+Подробный сценарий показа: [`docs/demo-run.md`](demo-run.md). Проверка готовности single-click без запуска: `bash scripts/demo-single-click-verify.sh`.
 
 ## Если шаг упал
 

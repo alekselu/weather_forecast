@@ -26,8 +26,10 @@ id_ed25519
 infra/terraform/.terraform/
 infra/terraform/*.tfstate
 infra/terraform/*.tfstate.*
+infra/terraform/states/
 infra/terraform/*.tfvars
 !infra/terraform/terraform.tfvars.example
 infra/ansible/inventory.ini
+infra/ansible/inventory.*.ini
 infra/ansible/*.retry
 .deploy/

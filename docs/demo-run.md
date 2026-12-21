@@ -164,4 +164,36 @@ curl -sS -X POST http://192.168.24.34:30080/models/rollback; echo
 
 ## 5. Что на этой приёмке не запускать
 
-Не выполняйте `./deploy.sh deploy`, `update`, `scale` и `destroy`: система уже развёрнута, показ идёт по живому стенду.
+Не выполняйте `./deploy.sh deploy`, `update`, `scale` и `destroy` на текущем prefix `weather-forecast`: система уже развёрнута, показ идёт по живому стенду.
+
+## 6. Single-click на втором кластере
+
+Текущий стенд `weather-forecast-*` оставляем живым. Single-click показывается отдельно на prefix `weather-sc` с собственным Terraform state `infra/terraform/states/weather-sc.tfstate`.
+
+Сначала проверка без запуска:
+
+```bash
+bash scripts/demo-single-click-verify.sh
+```
+
+Ожидается `STEP single-click-verify PASSED`. Этот скрипт не создаёт VM.
+
+Сам показ, когда его отдельно запустят:
+
+```bash
+bash scripts/demo-single-click.sh
+```
+
+Обёртка вызывает `./deploy.sh deploy` с `NAME_PREFIX=weather-sc`, `WORKERS=1`, `WORKER_FLAVOR=m1.small` и прямым SSH. В логе печатаются команды и ответы: Terraform, `kubectl get nodes/pods/pvc/jobs`, SQL модели, `curl /ready` и `/forecast`.
+
+Перед созданием VM скрипт проверяет leftover только prefix `weather-sc`: VM `weather-sc-*`, security group `weather-sc-sg` и state `infra/terraform/states/weather-sc.tfstate`. Если они есть, запуск без флага печатает предупреждение и останавливается.
+
+Повторный чистый показ:
+
+```bash
+bash scripts/demo-single-click.sh --force
+```
+
+`--force` удаляет только ресурсы `weather-sc` через isolated state, проверяет что их больше нет, затем заново деплоит. Живой стенд `weather-forecast-*` не удаляется.
+
+Не используйте обычный `./deploy.sh destroy` для этой демонстрации: default destroy работает с state текущего стенда `weather-forecast`. Если в OpenStack есть `weather-sc-*`, а isolated state отсутствует, скрипт останавливается даже с `--force`.

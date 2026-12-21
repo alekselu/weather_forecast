@@ -5,9 +5,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 COMMAND="${1:-deploy}"
 WORKER_COUNT="${WORKERS:-2}"
+NAME_PREFIX="${NAME_PREFIX:-weather-forecast}"
 TF_DIR="$ROOT/infra/terraform"
 ANSIBLE_DIR="$ROOT/infra/ansible"
 DEPLOY_DIR="$ROOT/.deploy"
+TF_STATE=""
+INVENTORY_FILE=""
 TOOLS_HOME="${WEATHER_TOOLS_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/weather-forecast-tools}"
 export PATH="$TOOLS_HOME/bin:$PATH"
 CLOUD_ENV_DEFAULT="$ROOT/../cloud-project/.env"
@@ -171,20 +174,37 @@ ensure_ssh_pubkey() {
   fi
 }
 
+resolve_cluster_paths() {
+  NAME_PREFIX="${NAME_PREFIX:-weather-forecast}"
+  if [[ "$NAME_PREFIX" == "weather-forecast" ]]; then
+    TF_STATE="$TF_DIR/terraform.tfstate"
+    INVENTORY_FILE="$ANSIBLE_DIR/inventory.ini"
+  else
+    mkdir -p "$TF_DIR/states"
+    TF_STATE="$TF_DIR/states/${NAME_PREFIX}.tfstate"
+    INVENTORY_FILE="$ANSIBLE_DIR/inventory.${NAME_PREFIX}.ini"
+  fi
+}
+
+tf() {
+  local subcmd="$1"
+  shift
+  terraform -chdir="$TF_DIR" "$subcmd" -state="$TF_STATE" "$@"
+}
+
 terraform_arguments() {
-  TF_ARGS=(-var "worker_count=$WORKER_COUNT" -var "ssh_public_key_path=${SSH_KEY_PATH}.pub")
+  TF_ARGS=(-var "worker_count=$WORKER_COUNT" -var "ssh_public_key_path=${SSH_KEY_PATH}.pub" -var "name_prefix=$NAME_PREFIX")
   [[ -z "${OS_KEYPAIR_NAME:-}" ]] || TF_ARGS+=(-var "keypair_name=$OS_KEYPAIR_NAME")
   [[ -z "${EXTERNAL_NETWORK_NAME:-}" ]] || TF_ARGS+=(-var "external_network_name=$EXTERNAL_NETWORK_NAME")
   [[ -z "${REUSE_FLOATING_IP:-}" ]] || TF_ARGS+=(-var "reuse_floating_ip=$REUSE_FLOATING_IP")
   [[ -z "${ASSIGN_FLOATING_IP:-}" ]] || TF_ARGS+=(-var "assign_floating_ip=$ASSIGN_FLOATING_IP")
   [[ -z "${OS_IMAGE_NAME:-}" ]] || TF_ARGS+=(-var "image_name=$OS_IMAGE_NAME")
-  [[ -z "${NAME_PREFIX:-}" ]] || TF_ARGS+=(-var "name_prefix=$NAME_PREFIX")
   [[ -z "${CONTROL_FLAVOR:-}" ]] || TF_ARGS+=(-var "control_flavor=$CONTROL_FLAVOR")
   [[ -z "${WORKER_FLAVOR:-}" ]] || TF_ARGS+=(-var "worker_flavor=$WORKER_FLAVOR")
 }
 
 write_inventory() {
-  terraform -chdir="$TF_DIR" output -raw ansible_inventory > "$ANSIBLE_DIR/inventory.ini"
+  tf output -raw ansible_inventory > "$INVENTORY_FILE"
   local ssh_args="-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
   if [[ -n "${SSH_JUMP_HOST:-}" ]]; then
     ssh_args="$ssh_args -o ProxyCommand='ssh -i $SSH_KEY_PATH -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -W %h:%p ${SSH_JUMP_USER:-ubuntu}@$SSH_JUMP_HOST'"
@@ -194,16 +214,16 @@ write_inventory() {
     echo "[all:vars]"
     printf 'ansible_ssh_private_key_file="%s"\n' "$SSH_KEY_PATH"
     printf 'ansible_ssh_common_args=%s\n' "$ssh_args"
-  } >> "$ANSIBLE_DIR/inventory.ini"
+  } >> "$INVENTORY_FILE"
   if [[ -z "${SSH_JUMP_HOST:-}" ]]; then
     local control_ip
-    control_ip="$(terraform -chdir="$TF_DIR" output -raw control_floating_ip || true)"
+    control_ip="$(tf output -raw control_floating_ip || true)"
     if [[ -n "$control_ip" ]]; then
       {
         echo
         echo "[workers:vars]"
         printf 'ansible_ssh_common_args=-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ProxyCommand=%s\n' "'ssh -i $SSH_KEY_PATH -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -W %h:%p ubuntu@$control_ip'"
-      } >> "$ANSIBLE_DIR/inventory.ini"
+      } >> "$INVENTORY_FILE"
     fi
   fi
 }
@@ -212,7 +232,7 @@ terraform_apply() {
   ensure_ssh_pubkey
   terraform_arguments
   terraform -chdir="$TF_DIR" init -input=false
-  terraform -chdir="$TF_DIR" apply -input=false -auto-approve "${TF_ARGS[@]}"
+  tf apply -input=false -auto-approve "${TF_ARGS[@]}"
   write_inventory
 }
 
@@ -248,9 +268,9 @@ build_and_save_images() {
 
 run_ansible() {
   ensure_ssh_pubkey
-  [[ -f "$ANSIBLE_DIR/inventory.ini" ]] || die "Ansible inventory missing."
+  [[ -f "$INVENTORY_FILE" ]] || die "Ansible inventory missing."
   export ANSIBLE_CONFIG="$ANSIBLE_DIR/ansible.cfg"
-  ansible-playbook -i "$ANSIBLE_DIR/inventory.ini" "$ANSIBLE_DIR/site.yml" \
+  ansible-playbook -i "$INVENTORY_FILE" "$ANSIBLE_DIR/site.yml" \
     --private-key "$SSH_KEY_PATH" \
     -e "ansible_ssh_private_key_file=$SSH_KEY_PATH" \
     -e "k0s_local_binary=${K0S_LOCAL_BINARY:-}"
@@ -258,9 +278,9 @@ run_ansible() {
 
 print_endpoints() {
   local host
-  host="$(terraform -chdir="$TF_DIR" output -raw control_floating_ip || true)"
+  host="$(tf output -raw control_floating_ip || true)"
   if [[ -z "$host" ]]; then
-    host="$(terraform -chdir="$TF_DIR" output -raw control_internal_ip)"
+    host="$(tf output -raw control_internal_ip)"
   fi
   log "Frontend: http://$host:30080/weather-forecast/"
   log "API:      http://$host:30080/forecast"
@@ -269,6 +289,7 @@ print_endpoints() {
 
 cmd_check() {
   resolve_credentials
+  resolve_cluster_paths
   check_vpn_and_keystone
   if [[ -n "${WEATHER_ENDPOINT:-}" ]]; then
     curl -fsS -m 15 "${WEATHER_ENDPOINT%/}/ready"
@@ -277,6 +298,7 @@ cmd_check() {
 }
 cmd_deploy() {
   resolve_credentials
+  resolve_cluster_paths
   check_tools
   ensure_ssh_pubkey
   check_vpn_and_keystone
@@ -290,17 +312,19 @@ cmd_deploy() {
 }
 cmd_status() {
   resolve_credentials
+  resolve_cluster_paths
   need_cmd terraform
   need_cmd ansible
   need_cmd ssh-keygen
   ensure_ssh_pubkey
   export ANSIBLE_CONFIG="$ANSIBLE_DIR/ansible.cfg"
-  terraform -chdir="$TF_DIR" output
-  [[ -f "$ANSIBLE_DIR/inventory.ini" ]] || die "Ansible inventory missing."
-  ansible -i "$ANSIBLE_DIR/inventory.ini" control -b -m command -a "k0s kubectl -n weather-forecast get nodes,pods,svc,jobs,cronjobs" -e "ansible_ssh_private_key_file=$SSH_KEY_PATH"
+  tf output
+  [[ -f "$INVENTORY_FILE" ]] || die "Ansible inventory missing."
+  ansible -i "$INVENTORY_FILE" control -b -m command -a "k0s kubectl -n weather-forecast get nodes,pods,svc,jobs,cronjobs" -e "ansible_ssh_private_key_file=$SSH_KEY_PATH"
 }
 cmd_update() {
   resolve_credentials
+  resolve_cluster_paths
   check_tools
   ensure_ssh_pubkey
   ensure_k0s_binary
@@ -311,12 +335,13 @@ cmd_update() {
 }
 cmd_scale() {
   resolve_credentials
+  resolve_cluster_paths
   check_tools
   ensure_ssh_pubkey
   check_vpn_and_keystone
   print_quota_summary
   local previous
-  previous="$(terraform -chdir="$TF_DIR" output -json worker_internal_ips | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+  previous="$(tf output -json worker_internal_ips | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
   [[ "$WORKER_COUNT" -ge "$previous" ]] || die "Downscaling requires migrating node-local PVCs and draining nodes first."
   ensure_k0s_binary
   prepare_k0s_bundle
@@ -327,11 +352,12 @@ cmd_scale() {
 }
 cmd_destroy() {
   resolve_credentials
+  resolve_cluster_paths
   need_cmd terraform
   need_cmd ssh-keygen
   ensure_ssh_pubkey
   terraform_arguments
-  terraform -chdir="$TF_DIR" destroy -input=false -auto-approve "${TF_ARGS[@]}"
+  tf destroy -input=false -auto-approve "${TF_ARGS[@]}"
 }
 
 case "$COMMAND" in
