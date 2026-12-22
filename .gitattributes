@@ -2,3 +2,4 @@
 *.tftpl text eol=lf
 Jenkinsfile text eol=lf
 Jenkinsfile.demo text eol=lf
+Jenkinsfile.update text eol=lf

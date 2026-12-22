@@ -1,0 +1,88 @@
+pipeline {
+    agent { label 'weather-openstack' }
+
+    options {
+        disableConcurrentBuilds()
+        timestamps()
+        timeout(time: 2, unit: 'HOURS')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    parameters {
+        string(name: 'CONTROL_IP', defaultValue: '192.168.24.34', description: 'Existing weather-forecast control plane.')
+        string(name: 'WORKER_IP', defaultValue: '192.168.24.64', description: 'Existing weather-forecast worker node.')
+    }
+
+    environment {
+        CLOUD_PROJECT_ENV = credentials('weather-openstack-env')
+        SSH_KEY_PATH = credentials('weather-openstack-ssh-key')
+        NAME_PREFIX = 'weather-forecast'
+        USE_PREBUILT_IMAGES = 'true'
+        ANSIBLE_FORCE_COLOR = 'false'
+    }
+
+    stages {
+        stage('Preflight and existing inventory') {
+            steps {
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+unset WEATHER_TF_STATE_DIR
+export WEATHER_PREBUILT_DIR="${WEATHER_PREBUILT_DIR:-$HOME/.local/share/weather-forecast/prebuilt}"
+bash deploy.sh setup
+bash deploy.sh stage preflight
+python3 -c 'import ipaddress,os; [ipaddress.IPv4Address(os.environ[k]) for k in ("CONTROL_IP","WORKER_IP")]'
+printf '[control]\nweather-forecast-cp ansible_host=%s ansible_user=ubuntu internal_ip=%s\n[workers]\nweather-forecast-worker-1 ansible_host=%s ansible_user=ubuntu\n[k0s_cluster:children]\ncontrol\nworkers\n' "$CONTROL_IP" "$CONTROL_IP" "$WORKER_IP" > infra/ansible/inventory.ini
+'''
+            }
+        }
+
+        stage('Backup and snapshot original data') {
+            steps {
+                sh 'python3 scripts/jenkins-existing-stand.py before --directory ".deploy/update-results/$BUILD_NUMBER"'
+            }
+        }
+
+        stage('Deploy application with Ansible') {
+            steps {
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+unset WEATHER_TF_STATE_DIR
+export WEATHER_PREBUILT_DIR="${WEATHER_PREBUILT_DIR:-$HOME/.local/share/weather-forecast/prebuilt}"
+bash deploy.sh stage artifacts
+bash deploy.sh stage application
+'''
+            }
+        }
+
+        stage('Rolling restart application') {
+            steps {
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+export PATH="${WEATHER_TOOLS_HOME:-$HOME/.local/share/weather-forecast-tools}/bin:$PATH"
+export ANSIBLE_CONFIG="$PWD/infra/ansible/ansible.cfg"
+ansible -i infra/ansible/inventory.ini control -b --private-key "$SSH_KEY_PATH" -m command -a 'k0s kubectl -n weather-forecast rollout restart deployment/api deployment/frontend'
+ansible -i infra/ansible/inventory.ini control -b --private-key "$SSH_KEY_PATH" -m command -a 'k0s kubectl -n weather-forecast rollout status deployment/api --timeout=300s'
+ansible -i infra/ansible/inventory.ini control -b --private-key "$SSH_KEY_PATH" -m command -a 'k0s kubectl -n weather-forecast rollout status deployment/frontend --timeout=300s'
+'''
+            }
+        }
+
+        stage('Verify readiness and preserved data') {
+            steps {
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+export PATH="${WEATHER_TOOLS_HOME:-$HOME/.local/share/weather-forecast-tools}/bin:$PATH"
+export ANSIBLE_CONFIG="$PWD/infra/ansible/ansible.cfg"
+ansible-playbook -i infra/ansible/inventory.ini infra/ansible/verify.yml --private-key "$SSH_KEY_PATH"
+python3 scripts/jenkins-existing-stand.py after --directory ".deploy/update-results/$BUILD_NUMBER"
+'''
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: ".deploy/update-results/${env.BUILD_NUMBER}/*.json", allowEmptyArchive: true
+        }
+    }
+}
