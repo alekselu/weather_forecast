@@ -33,6 +33,7 @@ pipeline {
         string(name: 'WORKER_FLAVOR', defaultValue: 'm1.small', description: 'OpenStack worker flavor.')
         string(name: 'SSH_JUMP_HOST', defaultValue: '', description: 'Optional SSH jump host, when internal IPs are not directly reachable.')
         booleanParam(name: 'PREFLIGHT_ONLY', defaultValue: false, description: 'Check the environment and quotas without provisioning VMs.')
+        booleanParam(name: 'USE_PREBUILT_IMAGES', defaultValue: false, description: 'Use existing image archives instead of rebuilding them with Docker.')
     }
 
     environment {

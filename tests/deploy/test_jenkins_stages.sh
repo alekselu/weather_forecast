@@ -85,7 +85,12 @@ if bash "$project/deploy.sh" stage preflight; then
   exit 1
 fi
 MOCK_DOCKER_READY=1 bash "$project/deploy.sh" stage preflight
+if MOCK_DOCKER_READY=1 USE_PREBUILT_IMAGES=true bash "$project/deploy.sh" stage preflight; then
+  printf 'Explicit prebuilt mode accepted incomplete archives\n' >&2
+  exit 1
+fi
 mv "$test_dir/minio.tar" "$project/.deploy/images/minio.tar"
+MOCK_DOCKER_READY=1 USE_PREBUILT_IMAGES=true bash "$project/deploy.sh" stage artifacts
 if FAIL_VERIFY=1 bash "$project/deploy.sh" stage verify; then
   printf 'Verification failure was ignored\n' >&2
   exit 1

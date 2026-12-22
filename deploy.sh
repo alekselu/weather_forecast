@@ -267,7 +267,10 @@ require_image_archives() {
 }
 
 check_image_source() {
-  if docker_available; then
+  if [[ "${USE_PREBUILT_IMAGES:-false}" == true ]]; then
+    log "Using explicitly selected prebuilt image archives"
+    require_image_archives
+  elif docker_available; then
     log "Docker is available for building images"
   else
     log "Docker is unavailable; checking prebuilt image archives"
@@ -277,7 +280,10 @@ check_image_source() {
 
 build_and_save_images() {
   mkdir -p "$DEPLOY_DIR/images"
-  if docker_available; then
+  if [[ "${USE_PREBUILT_IMAGES:-false}" == true ]]; then
+    log "Using explicitly selected prebuilt image archives"
+    require_image_archives
+  elif docker_available; then
     log "Building container images"
     docker build -t weather-forecast-api:local "$ROOT"
     docker build -t weather-forecast-frontend:local "$ROOT/app/frontend-app"
