@@ -54,6 +54,10 @@ SH
 
 cat > "$test_dir/bin/docker" <<'SH'
 #!/usr/bin/env bash
+if [[ "${MOCK_DOCKER_READY:-0}" == 1 && "$1" == version ]]; then
+  printf '27.2.0\n'
+  exit 0
+fi
 exit 1
 SH
 
@@ -80,6 +84,7 @@ if bash "$project/deploy.sh" stage preflight; then
   printf 'Preflight accepted missing images while Docker is unavailable\n' >&2
   exit 1
 fi
+MOCK_DOCKER_READY=1 bash "$project/deploy.sh" stage preflight
 mv "$test_dir/minio.tar" "$project/.deploy/images/minio.tar"
 if FAIL_VERIFY=1 bash "$project/deploy.sh" stage verify; then
   printf 'Verification failure was ignored\n' >&2

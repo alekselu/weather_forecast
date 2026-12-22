@@ -256,7 +256,8 @@ terraform_apply() {
 }
 
 docker_available() {
-  command -v docker >/dev/null 2>&1 && timeout 20 docker info >/dev/null 2>&1
+  # Query the Engine directly; docker info also inspects client plugins and can hang.
+  command -v docker >/dev/null 2>&1 && timeout 20 docker version --format '{{.Server.Version}}' >/dev/null 2>&1
 }
 
 require_image_archives() {
