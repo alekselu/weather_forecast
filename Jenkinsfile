@@ -3,6 +3,7 @@ def deployStage(String phase, boolean saveEndpoints = false) {
         sh label: "deploy.sh stage ${phase}", script: '''#!/usr/bin/env bash
 set -euo pipefail
 export WEATHER_TF_STATE_DIR="${WEATHER_TF_STATE_DIR:-$HOME/.local/state/weather-forecast/terraform}"
+export WEATHER_PREBUILT_DIR="${WEATHER_PREBUILT_DIR:-$HOME/.local/share/weather-forecast/prebuilt}"
 bash deploy.sh stage "$DEPLOY_PHASE"
 '''
     }

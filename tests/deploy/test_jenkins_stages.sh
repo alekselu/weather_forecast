@@ -91,6 +91,10 @@ if MOCK_DOCKER_READY=1 USE_PREBUILT_IMAGES=true bash "$project/deploy.sh" stage 
 fi
 mv "$test_dir/minio.tar" "$project/.deploy/images/minio.tar"
 MOCK_DOCKER_READY=1 USE_PREBUILT_IMAGES=true bash "$project/deploy.sh" stage artifacts
+mkdir -p "$test_dir/prebuilt/images"
+mv "$project/.deploy/images/weather-forecast-api.tar" "$test_dir/prebuilt/images/"
+USE_PREBUILT_IMAGES=true WEATHER_PREBUILT_DIR="$test_dir/prebuilt" bash "$project/deploy.sh" stage preflight
+[[ -L "$project/.deploy/images/weather-forecast-api.tar" ]]
 if FAIL_VERIFY=1 bash "$project/deploy.sh" stage verify; then
   printf 'Verification failure was ignored\n' >&2
   exit 1

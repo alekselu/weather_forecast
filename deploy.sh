@@ -266,8 +266,28 @@ require_image_archives() {
   done
 }
 
+link_prebuilt_cache() {
+  [[ "${USE_PREBUILT_IMAGES:-false}" == true && -n "${WEATHER_PREBUILT_DIR:-}" ]] || return 0
+  local cache
+  cache="$(normalize_path "$WEATHER_PREBUILT_DIR")"
+  [[ "$cache" == /* ]] || die "WEATHER_PREBUILT_DIR must be an absolute path."
+  [[ -d "$cache" ]] || return 0
+  mkdir -p "$DEPLOY_DIR/images"
+  local source destination
+  for source in "$cache/images/"*.tar "$cache/k0s" "$cache/k0s-images.tar"; do
+    [[ -s "$source" ]] || continue
+    if [[ "$source" == "$cache/images/"* ]]; then
+      destination="$DEPLOY_DIR/images/${source##*/}"
+    else
+      destination="$DEPLOY_DIR/${source##*/}"
+    fi
+    [[ -e "$destination" ]] || ln -s "$source" "$destination"
+  done
+}
+
 check_image_source() {
   if [[ "${USE_PREBUILT_IMAGES:-false}" == true ]]; then
+    link_prebuilt_cache
     log "Using explicitly selected prebuilt image archives"
     require_image_archives
   elif docker_available; then
@@ -368,6 +388,7 @@ PY
 }
 
 deployment_artifacts() {
+  link_prebuilt_cache
   ensure_k0s_binary
   prepare_k0s_bundle
   build_and_save_images
