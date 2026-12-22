@@ -24,6 +24,7 @@
 - name: Check whether metrics-server image was prepared
   ansible.builtin.stat:
     path: "{{ playbook_dir }}/../../.deploy/images/metrics-server.tar"
+    follow: true
   delegate_to: localhost
   become: false
   register: metrics_archive

@@ -37,6 +37,7 @@
   ansible.builtin.stat:
     path: "{{ playbook_dir }}/../../.deploy/images/{{ item }}.tar"
     checksum_algorithm: sha256
+    follow: true
   delegate_to: localhost
   become: false
   loop:

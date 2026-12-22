@@ -40,6 +40,7 @@
 - name: Check whether the local k0s airgap bundle exists
   ansible.builtin.stat:
     path: "{{ playbook_dir }}/../../.deploy/k0s-images.tar"
+    follow: true
   delegate_to: localhost
   become: false
   run_once: true
