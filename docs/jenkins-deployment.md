@@ -97,6 +97,14 @@ Pipeline передаёт пути к временным защищённым ф
 
 При успешном `PREFLIGHT_ONLY` дальнейшие этапы помечены skipped. Для настоящего деплоя запустите Job с выключенной опцией.
 
+## Демонстрация без выделения новых ресурсов OpenStack
+
+Если Nova возвращает `No valid host was found`, создайте отдельную Pipeline Job `weather-forecast-demo` из той же ветки, указав Script Path `Jenkinsfile.demo`. Используйте прежний агент `weather-openstack` и Credentials. Для запуска нужен VPN, локальный кэш проверенных образов и доступ по SSH к уже работающему стенду.
+
+Нажмите Build с параметром `EXISTING_CONTROL_IP=192.168.24.34` (укажите актуальный адрес control plane, если он изменился). Job выполняет Preflight, Terraform plan для отдельного префикса `weather-defense-demo` с локальным временным state, проверку синтаксиса Ansible и read-only проверку Kubernetes, frontend, readiness и прогноза существующего стенда. Проверяемый город — Saint Petersburg, модель которого уже загружена на стенде.
+
+Демонстрационная Job не вызывает Terraform apply/destroy и Ansible playbook установки. В Stage View видны реальные результаты проверок, в Console Output — план инфраструктуры и логи приложения. Успешный запуск подтверждает работоспособность Jenkins, конфигураций и текущего стенда. Создание новой VM при этом остаётся ограничено доступностью ресурсов Nova; для подтверждения фактического полного deployment используется основная Job `weather-forecast-deploy`.
+
 ## 6. Проверки без OpenStack
 
 ```bash

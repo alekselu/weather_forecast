@@ -73,6 +73,14 @@ for phase in preflight artifacts infrastructure cluster application verify endpo
   bash "$project/deploy.sh" stage "$phase"
 done
 
+plan_trace="$test_dir/plan-commands"
+TRACE="$plan_trace" NAME_PREFIX=weather-defense-demo bash "$project/deploy.sh" stage plan
+grep -Fq "plan -state=$WEATHER_TF_STATE_DIR/weather-defense-demo.tfstate" "$plan_trace"
+if grep -Eq 'terraform .* (apply|destroy) ' "$plan_trace"; then
+  printf 'The plan stage changes infrastructure\n' >&2
+  exit 1
+fi
+
 grep -Fq "apply -state=$WEATHER_TF_STATE_DIR/weather-jenkins.tfstate" "$TRACE"
 grep -Fq "site.yml --private-key $SSH_KEY_PATH" "$TRACE"
 grep -Fq -- '--tags cluster' "$TRACE"

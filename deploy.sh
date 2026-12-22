@@ -255,6 +255,13 @@ terraform_apply() {
   write_inventory
 }
 
+terraform_plan() {
+  ensure_ssh_pubkey
+  terraform_arguments
+  terraform -chdir="$TF_DIR" init -input=false
+  tf plan -input=false -no-color "${TF_ARGS[@]}"
+}
+
 docker_available() {
   # Query the Engine directly; docker info also inspects client plugins and can hang.
   command -v docker >/dev/null 2>&1 && timeout 20 docker version --format '{{.Server.Version}}' >/dev/null 2>&1
@@ -415,6 +422,7 @@ cmd_deploy_stage() {
       check_image_source
       ;;
     artifacts) deployment_artifacts ;;
+    plan) terraform_plan ;;
     infrastructure)
       check_ci_worker_count
       terraform_apply

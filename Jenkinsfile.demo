@@ -1,0 +1,87 @@
+pipeline {
+    agent { label 'weather-openstack' }
+
+    options {
+        disableConcurrentBuilds()
+        timestamps()
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    parameters {
+        string(name: 'EXISTING_CONTROL_IP', defaultValue: '192.168.24.34', description: 'Control plane of the already deployed stand (read-only checks).')
+    }
+
+    environment {
+        CLOUD_PROJECT_ENV = credentials('weather-openstack-env')
+        SSH_KEY_PATH = credentials('weather-openstack-ssh-key')
+        TF_IN_AUTOMATION = '1'
+        ANSIBLE_FORCE_COLOR = 'false'
+        NAME_PREFIX = 'weather-defense-demo'
+        WORKERS = '1'
+        CONTROL_FLAVOR = 'm1.medium'
+        WORKER_FLAVOR = 'm1.small'
+        USE_PREBUILT_IMAGES = 'true'
+    }
+
+    stages {
+        stage('Preflight: VPN, quotas and artifacts') {
+            steps {
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+export WEATHER_TF_STATE_DIR="$WORKSPACE/.deploy/demo-plan-state/$BUILD_NUMBER"
+export WEATHER_PREBUILT_DIR="${WEATHER_PREBUILT_DIR:-$HOME/.local/share/weather-forecast/prebuilt}"
+bash deploy.sh setup
+bash deploy.sh stage preflight
+'''
+            }
+        }
+
+        stage('Terraform plan only') {
+            steps {
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+export WEATHER_TF_STATE_DIR="$WORKSPACE/.deploy/demo-plan-state/$BUILD_NUMBER"
+bash deploy.sh stage plan
+'''
+            }
+        }
+
+        stage('Ansible playbook validation') {
+            steps {
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+export PATH="${WEATHER_TOOLS_HOME:-$HOME/.local/share/weather-forecast-tools}/bin:$PATH"
+export ANSIBLE_CONFIG="$PWD/infra/ansible/ansible.cfg"
+python3 -c 'import ipaddress,os; ipaddress.IPv4Address(os.environ["EXISTING_CONTROL_IP"])'
+mkdir -p .deploy/demo
+printf '[control]\nweather-forecast-cp ansible_host=%s ansible_user=ubuntu internal_ip=%s\n[workers]\n[k0s_cluster:children]\ncontrol\nworkers\n' "$EXISTING_CONTROL_IP" "$EXISTING_CONTROL_IP" > .deploy/demo/inventory.ini
+ansible-playbook -i .deploy/demo/inventory.ini infra/ansible/site.yml --syntax-check
+ansible-playbook -i .deploy/demo/inventory.ini infra/ansible/verify.yml --syntax-check
+'''
+            }
+        }
+
+        stage('Read-only checks on the live stand') {
+            steps {
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+export PATH="${WEATHER_TOOLS_HOME:-$HOME/.local/share/weather-forecast-tools}/bin:$PATH"
+export ANSIBLE_CONFIG="$PWD/infra/ansible/ansible.cfg"
+ansible-playbook -i .deploy/demo/inventory.ini infra/ansible/verify.yml --private-key "$SSH_KEY_PATH"
+'''
+            }
+        }
+
+        stage('Publish demonstration result') {
+            steps {
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p .deploy/demo-results
+printf 'Mode: non-provisioning demonstration\nTerraform: plan completed\nAnsible: syntax and live read-only checks passed\nFrontend: http://%s:30080/weather-forecast/\nReady: http://%s:30080/ready\n' "$EXISTING_CONTROL_IP" "$EXISTING_CONTROL_IP" | tee ".deploy/demo-results/$BUILD_NUMBER.txt"
+'''
+                archiveArtifacts artifacts: ".deploy/demo-results/${env.BUILD_NUMBER}.txt"
+            }
+        }
+    }
+}
