@@ -47,5 +47,5 @@ if ! command -v ansible-playbook >/dev/null; then
   done
 fi
 printf 'Deployment tools ready in %s\n' "$TOOLS_HOME/bin"
-terraform version | head -n 1
-ansible-playbook --version | head -n 1
+terraform version | sed -n '1p'
+ansible-playbook --version | sed -n '1p'
