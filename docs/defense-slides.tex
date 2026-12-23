@@ -1,0 +1,323 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage{fontspec}
+\usepackage[russian]{babel}
+\usepackage{tikz}
+\usepackage{booktabs}
+\usepackage{array}
+\usetikzlibrary{positioning,arrows.meta,fit}
+
+\setmainfont{Arial}
+\setsansfont{Arial}
+\setmonofont{Consolas}
+\usetheme{Madrid}
+\definecolor{navy}{HTML}{183046}
+\definecolor{blue}{HTML}{3479A5}
+\definecolor{pale}{HTML}{EDF5F9}
+\definecolor{green}{HTML}{2A7661}
+\definecolor{amber}{HTML}{B66E21}
+\definecolor{ink}{HTML}{243746}
+\setbeamercolor{structure}{fg=navy}
+\setbeamercolor{frametitle}{bg=navy,fg=white}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{block title}{bg=navy,fg=white}
+\setbeamercolor{block body}{bg=pale,fg=ink}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{\hfill\insertframenumber{} / \inserttotalframenumber\hspace{0.4cm}\vspace{0.15cm}}
+
+\tikzset{
+  box/.style={draw=navy,rounded corners=3pt,fill=pale,align=center,
+              minimum height=0.85cm,text width=2.15cm,font=\small},
+  smallbox/.style={box,text width=1.85cm,minimum height=0.7cm,font=\footnotesize},
+  data/.style={box,draw=green,fill=green!7},
+  flow/.style={-{Latex[length=2.2mm]},thick,draw=navy},
+  dashedflow/.style={flow,dashed},
+  group/.style={draw=blue,rounded corners=4pt,dashed,inner sep=5pt},
+}
+
+\title{weather\_forecast}
+\subtitle{Распределённое обучение и single-click deployment в OpenStack}
+\author{}
+\date{}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+  \centering
+  \small Jenkins \quad $\cdot$ \quad Terraform \quad $\cdot$ \quad Ansible
+  \quad $\cdot$ \quad Kubernetes (k0s)
+\end{frame}
+
+\begin{frame}{Что делает сервис}
+  \begin{columns}[T,onlytextwidth]
+    \column{0.52\textwidth}
+      \begin{itemize}
+        \item Получает исторические погодные данные Open-Meteo.
+        \item Обучает модели по городу, параметру и разным временным периодам (день/час).
+        \item Публикует дневные и почасовые прогнозы через FastAPI.
+        \item Отображает результаты в React frontend.
+      \end{itemize}
+      \vspace{0.3cm}
+      SARIMAX, Санкт-Петербург, доступ по VPN.
+    \column{0.46\textwidth}
+      \centering
+      \begin{tikzpicture}[node distance=0.25cm]
+        \node[box,text width=3.0cm] (source) {Open-Meteo\\История погоды};
+        \node[data,below=of source,text width=3.0cm] (db) {PostgreSQL\\Данные и состояния};
+        \node[box,below=of db,text width=3.0cm] (train) {Обучение моделей};
+        \node[data,below=of train,text width=3.0cm] (models) {MinIO\\Версии моделей};
+        \node[box,below=of models,text width=3.0cm] (api) {FastAPI / React\\Прогноз};
+        \draw[flow] (source)--(db);
+        \draw[flow] (db)--(train);
+        \draw[flow] (train)--(models);
+        \draw[flow] (models)--(api);
+      \end{tikzpicture}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Архитектура развёртывания}
+  \centering
+  \begin{tikzpicture}[node distance=0.45cm]
+    \node[box,text width=2.5cm] (jenkins) {Jenkins\\локальный WSL agent};
+    \node[box,right=0.65cm of jenkins] (tf) {Terraform\\VM, сеть};
+    \node[box,right=1.35cm of tf] (ansible) {Ansible\\k0s, образы};
+    \node[box,right=0.65cm of ansible,text width=2.2cm] (cloud) {OpenStack\\student-net};
+    \draw[flow] (jenkins)--(tf);
+    \draw[flow] (tf)--node[above,font=\scriptsize]{inventory} (ansible);
+    \draw[flow] (ansible)--(cloud);
+    \node[box,text width=3.25cm,below=0.85cm of tf] (cp) {Control plane\\192.168.24.34};
+    \node[box,text width=3.25cm,right=0.65cm of cp] (worker) {Worker\\192.168.24.64};
+    \node[group,fit=(cp)(worker),label=above:{\small Kubernetes (k0s / Calico VXLAN)}] (cluster) {};
+    \draw[flow] (cloud.south) |- (cluster.east);
+    \node[smallbox,below=0.6cm of cp.south west,anchor=north west] (web) {Frontend};
+    \node[smallbox,right=0.2cm of web] (api) {FastAPI\\Deployment};
+    \node[smallbox,right=0.2cm of api] (jobs) {Training\\Jobs};
+    \node[smallbox,right=0.2cm of jobs,draw=green,fill=green!7] (pg) {PostgreSQL\\PVC};
+    \node[smallbox,right=0.2cm of pg,draw=green,fill=green!7] (mino) {MinIO\\PVC};
+    \node[group,fit=(web)(api)(jobs)(pg)(mino),label=below:{\small namespace weather-forecast}] (app) {};
+    \draw[flow] (cluster.south)--(app.north);
+  \end{tikzpicture}\par
+  \vspace{0.2cm}
+\end{frame}
+
+\begin{frame}{Как работает single-click deployment}
+  \centering
+  \begin{tikzpicture}[node distance=0.85cm]
+    \node[box,text width=3.25cm,minimum height=1.18cm] (a) {1. Preflight\\VPN, SSH, квоты};
+    \node[box,right=of a,text width=3.25cm,minimum height=1.18cm] (b) {2. Артефакты\\Docker, k0s airgap};
+    \node[box,right=of b,text width=3.25cm,minimum height=1.18cm] (c) {3. Terraform\\VM, сеть, inventory};
+    \node[box,below=of c,text width=3.25cm,minimum height=1.18cm] (d) {4. Ansible\\k0s, worker nodes};
+    \node[box,left=of d,text width=3.25cm,minimum height=1.18cm] (e) {5. Приложение\\PVC, миграции\\bootstrap};
+    \node[box,left=of e,text width=3.25cm,minimum height=1.18cm] (f) {6. Проверка\\readiness, прогноз, UI};
+    \draw[flow] (a)--(b);
+    \draw[flow] (b)--(c);
+    \draw[flow] (c)--(d);
+    \draw[flow] (d)--(e);
+    \draw[flow] (e)--(f);
+  \end{tikzpicture}
+  \vspace{0.45cm}
+  \begin{block}{Единая точка входа}
+    \texttt{./deploy.sh deploy} или кнопка Build в Jenkins.
+    Каждый этап имеет собственный статус, лог и длительность.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Распределённое обучение моделей}
+  \centering
+  \begin{tikzpicture}
+    \node[box,text width=2.7cm] (trigger) at (0,0) {Bootstrap / CronJob\\POST /retrain};
+    \node[box,text width=2.7cm] (coord) at (3.6,0) {Training Coordinator\\декомпозиция задач};
+    \node[box,text width=3.15cm] (job) at (7.45,0) {Kubernetes Indexed Job\\23 completions, 2 parallelism};
+    \draw[flow] (trigger)--(coord);
+    \draw[flow] (coord)--(job);
+    \node[box,text width=2.5cm] (pod1) at (3.6,-1.85) {Training pod\\на control plane};
+    \node[box,text width=2.5cm] (pod2) at (7.45,-1.85) {Training pod\\на worker};
+    \draw[flow] (job.south) -- (pod1.north);
+    \draw[flow] (job.south) -- (pod2.north);
+    \node[data,text width=2.7cm] (pg) at (0,-1.85) {PostgreSQL\\состояния и метрики};
+    \node[data,text width=2.8cm] (mi) at (5.52,-3.65) {MinIO\\артефакты задач};
+    \draw[dashedflow] (coord.south west)--(pg.north east);
+    \draw[dashedflow] (pod1.west)--(pg.east);
+    \draw[flow] (pod1.south)--(mi.north west);
+    \draw[flow] (pod2.south)--(mi.north east);
+  \end{tikzpicture}\par
+  \vspace{0.25cm}
+  \small Единица обучения = город $\times$ погодный параметр $\times$ daily/hourly.
+  Kubernetes планирует pods на доступных нодах.
+\end{frame}
+
+\begin{frame}{Жизненный цикл версии модели}
+  \centering
+  \begin{tikzpicture}[node distance=0.45cm]
+    \node[box,text width=2.7cm] (tasks) {Завершение\\training tasks};
+    \node[box,right=of tasks,text width=2.7cm] (check) {Агрегация\\проверка полноты};
+    \node[data,right=of check,text width=2.7cm] (new) {Новая версия\\MinIO / PostgreSQL};
+    \node[box,right=of new,text width=2.7cm] (rep) {Inference pods\\атомарная замена};
+    \draw[flow] (tasks)--(check);
+    \draw[flow] (check)--(new);
+    \draw[flow] (new)--(rep);
+    \node[data,below=0.85cm of check,text width=3.1cm] (old) {Предыдущая активная\\версия модели};
+    \node[box,below=0.85cm of rep,text width=2.7cm] (cli) {Запросы\\пользователя};
+    \draw[dashedflow] (old.east) -- node[below,font=\scriptsize]{во время обучения} (rep.south west);
+    \draw[flow] (rep)--(cli);
+  \end{tikzpicture}
+  \vspace{0.4cm}
+  \begin{itemize}
+    \item PostgreSQL согласованно хранит указатель активной версии.
+    \item При сбое в обучении предыдущая модель остаётся доступной.
+    \item Поддерживается откат модели через \texttt{POST /models/rollback}.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Масштабирование}
+  \small
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\textwidth}>{\raggedright\arraybackslash}p{0.34\textwidth}>{\raggedright\arraybackslash}p{0.34\textwidth}@{}}
+    \toprule
+    \textbf{Уровень} & \textbf{Механизм} & \textbf{Проверенный результат}\\
+    \midrule
+    Inference API & HPA по CPU: 70\%, 2--4 replicas & HPA работает, metrics-server Ready, наблюдалось 2--4 реплики\\[0.15cm]
+    Обучение & Indexed Job; адаптивный выбор параллелизма по числу задач & 10 задач: 1 слот; 23 задачи: 2 слота (OpenStack)\\[0.15cm]
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+\begin{frame}{Адаптивный параллелизм обучения}
+  \begin{columns}[T,onlytextwidth]
+    \column{0.51\textwidth}
+      \begin{block}{Расчёт при формировании нового run}
+        \[
+          p=\max(1,\min(P_{\max},\lceil N/12\rceil))
+        \]
+        \small $N$ — число реально созданных training tasks;
+        $P_{\max}$ — верхний предел параллелизма.
+      \end{block}
+      \small
+      \texttt{TRAINING\_TASKS\_PER\_WORKER=12}
+      \newline
+      \texttt{TRAINING\_PARALLELISM=2} на стенде
+    \column{0.46\textwidth}
+      \centering
+      \begin{tabular}{@{}rr@{}}
+        \toprule
+        \textbf{Число задач} & \textbf{Параллелизм}\\
+        \midrule
+        10 & 1\\
+        23 & 2\\
+        46 & 4 (при лимите 4)\\
+        \bottomrule
+      \end{tabular}
+      \vspace{0.3cm}
+
+      \small Первые два запуска проверены в OpenStack; третий — локально. Значение хранится в PostgreSQL и переиспользуется при восстановлении run.
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Результат измерения параллелизма}
+  \begin{columns}[T,onlytextwidth]
+    \column{0.56\textwidth}
+      \centering
+      \begin{tikzpicture}[x=0.019cm,y=0.85cm]
+        \draw[gray] (0,0)--(310,0);
+        \foreach \x in {0,100,200,300}
+          {\draw[gray] (\x,0.07)--(\x,-0.07) node[below,font=\scriptsize]{\x};}
+        \fill[blue] (0,0.55) rectangle (291,1.25);
+        \fill[green] (0,1.7) rectangle (187,2.4);
+        \node[anchor=east,font=\small] at (0,0.9) {p=1};
+        \node[anchor=east,font=\small] at (0,2.05) {p=2};
+        \node[anchor=east,white,font=\bfseries] at (285,0.9) {291 с};
+        \node[anchor=east,white,font=\bfseries] at (181,2.05) {187 с};
+        \node[below=0.35cm,font=\footnotesize] at (150,0) {Время обучения, секунды};
+      \end{tikzpicture}
+    \column{0.40\textwidth}
+      \Large\textcolor{green}{\textbf{1,56$\times$}} ускорение
+      \vspace{0.4cm}
+
+      \large \textbf{23/23} задачи успешно
+      \normalsize
+      \begin{itemize}
+        \item 13 дневных + 10 почасовых.
+        \item В отдельном bootstrap: 12 и 11 pods на двух нодах.
+        \item Измерение p=2 ограничивалось свободными ресурсами нод.
+      \end{itemize}
+  \end{columns}
+  \vspace{0.3cm}
+  \small Замер одинакового набора SARIMAX daily+hourly. Время снизилось на 35,7\%.
+\end{frame}
+
+\begin{frame}{Сценарий A — безопасная демонстрация}
+  \textbf{Jenkins Job:} \href{http://127.0.0.1:18088/job/weather-forecast-demo/}{weather-forecast-demo}
+  \vspace{0.2cm}
+  \begin{enumerate}
+    \item Preflight — доступ к облаку, квоты, артефакты.
+    \item Terraform plan — 14 ресурсов к созданию, 0 к изменению, 0 к удалению.
+    \item Ansible syntax-check — проверка playbooks.
+    \item Read-only проверка Kubernetes, API, модели и прогнозов.
+    \item Результат и артефакт с адресами сервисов.
+  \end{enumerate}
+  \begin{block}{Фактический результат}
+    Job №1 — \textcolor{green}{\textbf{SUCCESS}}.
+    Ansible recap: \texttt{changed=0}, \texttt{failed=0}.
+    Terraform apply не выполняется.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Сценарий B — реальное обновление приложения}
+  \textbf{Jenkins Job:} \href{http://127.0.0.1:18088/job/weather-forecast-update/}{weather-forecast-update}
+  \vspace{0.3cm}
+  \centering
+  \begin{tikzpicture}[node distance=0.28cm]
+    \node[box,text width=2.05cm] (pre) {Inventory\\двух VM};
+    \node[box,right=of pre,text width=2.05cm] (bak) {Backup\\PostgreSQL, MinIO};
+    \node[box,right=of bak,text width=2.05cm] (apply) {Ansible\\deploy, migrate};
+    \node[box,right=of apply,text width=2.05cm] (roll) {Rolling restart\\API, frontend};
+    \node[box,right=of roll,text width=2.05cm] (verify) {Проверка\\данных и API};
+    \draw[flow] (pre)--(bak);
+    \draw[flow] (bak)--(apply);
+    \draw[flow] (apply)--(roll);
+    \draw[flow] (roll)--(verify);
+  \end{tikzpicture}
+  \vspace{0.45cm}
+  \begin{block}{Фактический результат — Job №3, SUCCESS}
+    \small Миграции и bootstrap завершены; API с адаптивным обучением и frontend обновлены.
+    Сохранены VM, ноды, PVC, секрет и активная модель.
+    Terraform не вызывает apply на существующей инфраструктуре.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Сохранность данных при deployment}
+  \centering\small
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    \textbf{Показатель} & \textbf{До} & \textbf{После}\\
+    \midrule
+    Kubernetes-ноды & 2 & 2 (те же UID)\\
+    Постоянные тома PostgreSQL и MinIO & 2 & 2 (те же UID/PV)\\
+    Города в БД & 1 & 1\\
+    Дневные записи & 1098 & 1098\\
+    Почасовые записи & 2208 & 2208\\
+    Активная версия модели & 1 & 1 (та же версия)\\
+    API и frontend pods & старые & новые\\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.35cm}
+  \begin{block}{Проверка}
+    PostgreSQL dump и MinIO backup проверены перед обновлением.
+    В Jenkins Artifacts сохранены \texttt{before.json} и \texttt{after.json}.
+    Дневной и почасовой прогнозы возвращают HTTP 200.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Итоги}
+  \begin{itemize}
+    \item Развёрнут сервис дневного и почасового прогнозирования с версионированием моделей.
+    \item Kubernetes выполняет распределённое обучение с адаптивным параллелизмом; HPA масштабирует inference API.
+    \item Terraform описывает инфраструктуру OpenStack и формирует inventory для Ansible.
+    \item Ansible настраивает Kubernetes, доставляет образы и развёртывает приложение с сохранением данных.
+    \item Jenkins объединяет этапы в управляемые Pipeline Jobs с проверками и журналами.
+  \end{itemize}
+  \vspace{0.3cm}
+  \small Проверено обновление приложения на существующих VM без пересоздания инфраструктуры.
+\end{frame}
+
+\end{document}

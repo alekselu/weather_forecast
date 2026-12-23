@@ -21,6 +21,11 @@ kubeconfig
 id_rsa
 id_ed25519
 *.pem
+/key
+/key.pub
+
+# Microsoft Word lock files
+~$*.docx
 
 # Terraform / Ansible
 infra/terraform/.terraform/
