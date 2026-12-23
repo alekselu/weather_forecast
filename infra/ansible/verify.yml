@@ -1,0 +1,91 @@
+---
+- name: Verify the deployed weather forecast application
+  hosts: control
+  become: true
+  gather_facts: false
+  vars:
+    endpoint: "http://{{ internal_ip | default(ansible_host) }}:30080"
+  tasks:
+    - name: Show Kubernetes nodes
+      ansible.builtin.command: k0s kubectl get nodes -o wide
+      register: nodes
+      changed_when: false
+
+    - name: Print nodes
+      ansible.builtin.debug:
+        var: nodes.stdout_lines
+
+    - name: Require every node to be Ready
+      ansible.builtin.command: k0s kubectl get nodes --no-headers
+      register: node_status
+      changed_when: false
+      failed_when: node_status.stdout_lines | length == 0 or (node_status.stdout_lines | select('search', ' Ready ') | list | length) != (node_status.stdout_lines | length)
+
+    - name: Show kube-system pods
+      ansible.builtin.command: k0s kubectl -n kube-system get pods --no-headers
+      register: kube_system
+      changed_when: false
+
+    - name: Require Calico to be Running
+      ansible.builtin.assert:
+        that:
+          - kube_system.stdout is search('calico-node')
+          - kube_system.stdout is search('calico-kube-controllers')
+          - (kube_system.stdout_lines | select('search', 'calico') | reject('search', ' Running ') | list | length) == 0
+        fail_msg: "Calico pods are missing or not Running."
+
+    - name: Show application resources and training jobs
+      ansible.builtin.command: k0s kubectl -n weather-forecast get pods,svc,pvc,jobs
+      register: resources
+      changed_when: false
+
+    - name: Print application resources
+      ansible.builtin.debug:
+        var: resources.stdout_lines
+
+    - name: Require application PVCs to be Bound
+      ansible.builtin.command: k0s kubectl -n weather-forecast get pvc --no-headers
+      register: pvc_status
+      changed_when: false
+      failed_when: >-
+        'postgres-data' not in pvc_status.stdout
+        or 'minio-data' not in pvc_status.stdout
+        or (pvc_status.stdout_lines | reject('search', ' Bound ') | list | length) != 0
+
+    - name: Check that the model is loaded
+      ansible.builtin.uri:
+        url: "{{ endpoint }}/ready"
+        status_code: 200
+      register: ready
+      until: ready.status == 200 and (ready.json.model_loaded | default(false))
+      retries: 12
+      delay: 5
+
+    - name: Print readiness and active model
+      ansible.builtin.debug:
+        var: ready.json
+
+    - name: Get tomorrow's date on the control plane
+      ansible.builtin.command: date -d tomorrow +%F
+      register: forecast_date
+      changed_when: false
+
+    - name: Request daily and hourly forecast
+      ansible.builtin.uri:
+        url: "{{ endpoint }}/forecast?city=Saint%20Petersburg&params=temperature_2m_mean&params=rain_sum&params=temperature_2m&params=rain&start_date={{ forecast_date.stdout }}&end_date={{ forecast_date.stdout }}"
+        status_code: 200
+      register: forecast
+
+    - name: Check forecast payload
+      ansible.builtin.assert:
+        that:
+          - (forecast.json.payload.daily.temperature_2m_mean | default([]) | length) == 1
+          - (forecast.json.payload.daily.rain_sum | default([]) | length) == 1
+          - (forecast.json.payload.hourly.temperature_2m | default([]) | length) == 24
+          - (forecast.json.payload.hourly.rain | default([]) | length) == 24
+        success_msg: "Forecast returned daily and hourly temperature and rain predictions."
+
+    - name: Check frontend availability
+      ansible.builtin.uri:
+        url: "{{ endpoint }}/weather-forecast/"
+        status_code: 200

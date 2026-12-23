@@ -90,8 +90,8 @@ check_tools() {
 
 print_quota_summary() {
   log "Checking OpenStack quotas without printing secrets"
-  python3 - <<'PY'
-import json, os, urllib.request
+  python3 - "$NAME_PREFIX" "$TF_STATE" <<'PY'
+import json, os, sys, urllib.request
 auth_url = os.environ["OS_AUTH_URL"].rstrip("/")
 token_url = auth_url + ("/auth/tokens" if auth_url.endswith("/v3") else "/v3/auth/tokens")
 body = {
@@ -131,6 +131,16 @@ print(f"[deploy] ram_mb {limits.get('totalRAMUsed')}/{limits.get('maxTotalRAMSiz
 fips = get(network + "/v2.0/floatingips").get("floatingips", [])
 free = [f for f in fips if not f.get("port_id")]
 print(f"[deploy] floating_ips total={len(fips)} free={len(free)}")
+
+# A missing CI state must never silently create a second copy of an existing cluster.
+prefix, state_path = sys.argv[1:]
+if os.environ.get("WEATHER_TF_STATE_DIR") and not os.path.isfile(state_path):
+    servers = get(compute + "/servers/detail")["servers"]
+    groups = get(network + "/v2.0/security-groups")["security_groups"]
+    if any(s["name"] == prefix + "-cp" or s["name"].startswith(prefix + "-worker-") for s in servers) or any(
+        g["name"] == prefix + "-sg" for g in groups
+    ):
+        sys.exit(f"[deploy] Existing OpenStack resources for {prefix} but no Terraform state at {state_path}. Restore state before deploying.")
 PY
 }
 
@@ -176,6 +186,7 @@ ensure_ssh_pubkey() {
 
 resolve_cluster_paths() {
   NAME_PREFIX="${NAME_PREFIX:-weather-forecast}"
+  [[ "$NAME_PREFIX" =~ ^[a-z][a-z0-9-]*$ ]] || die "Invalid NAME_PREFIX: use lowercase letters, digits and hyphens."
   if [[ "$NAME_PREFIX" == "weather-forecast" ]]; then
     TF_STATE="$TF_DIR/terraform.tfstate"
     INVENTORY_FILE="$ANSIBLE_DIR/inventory.ini"
@@ -183,6 +194,15 @@ resolve_cluster_paths() {
     mkdir -p "$TF_DIR/states"
     TF_STATE="$TF_DIR/states/${NAME_PREFIX}.tfstate"
     INVENTORY_FILE="$ANSIBLE_DIR/inventory.${NAME_PREFIX}.ini"
+  fi
+  # Jenkins keeps state outside its disposable checkout. The live weather-forecast
+  # CLI state stays in the repository even if WEATHER_TF_STATE_DIR is set.
+  if [[ -n "${WEATHER_TF_STATE_DIR:-}" && "$NAME_PREFIX" != "weather-forecast" ]]; then
+    local state_dir
+    state_dir="$(normalize_path "$WEATHER_TF_STATE_DIR")"
+    [[ "$state_dir" == /* ]] || die "WEATHER_TF_STATE_DIR must be an absolute path."
+    mkdir -p -m 700 "$state_dir"
+    TF_STATE="$state_dir/${NAME_PREFIX}.tfstate"
   fi
 }
 
@@ -236,9 +256,55 @@ terraform_apply() {
   write_inventory
 }
 
+docker_available() {
+  # Query the Engine directly; docker info also inspects client plugins and can hang.
+  command -v docker >/dev/null 2>&1 && timeout 20 docker version --format '{{.Server.Version}}' >/dev/null 2>&1
+}
+
+require_image_archives() {
+  for archive in weather-forecast-api.tar weather-forecast-frontend.tar postgres-15.tar minio.tar local-path-provisioner.tar busybox.tar; do
+    [[ -s "$DEPLOY_DIR/images/$archive" ]] || die "Missing image archive: $archive. Start Docker or supply the complete archive set."
+  done
+}
+
+link_prebuilt_cache() {
+  [[ "${USE_PREBUILT_IMAGES:-false}" == true && -n "${WEATHER_PREBUILT_DIR:-}" ]] || return 0
+  local cache
+  cache="$(normalize_path "$WEATHER_PREBUILT_DIR")"
+  [[ "$cache" == /* ]] || die "WEATHER_PREBUILT_DIR must be an absolute path."
+  [[ -d "$cache" ]] || return 0
+  mkdir -p "$DEPLOY_DIR/images"
+  local source destination
+  for source in "$cache/images/"*.tar "$cache/k0s" "$cache/k0s-images.tar"; do
+    [[ -s "$source" ]] || continue
+    if [[ "$source" == "$cache/images/"* ]]; then
+      destination="$DEPLOY_DIR/images/${source##*/}"
+    else
+      destination="$DEPLOY_DIR/${source##*/}"
+    fi
+    [[ -e "$destination" ]] || ln -s "$source" "$destination"
+  done
+}
+
+check_image_source() {
+  if [[ "${USE_PREBUILT_IMAGES:-false}" == true ]]; then
+    link_prebuilt_cache
+    log "Using explicitly selected prebuilt image archives"
+    require_image_archives
+  elif docker_available; then
+    log "Docker is available for building images"
+  else
+    log "Docker is unavailable; checking prebuilt image archives"
+    require_image_archives
+  fi
+}
+
 build_and_save_images() {
   mkdir -p "$DEPLOY_DIR/images"
-  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  if [[ "${USE_PREBUILT_IMAGES:-false}" == true ]]; then
+    log "Using explicitly selected prebuilt image archives"
+    require_image_archives
+  elif docker_available; then
     log "Building container images"
     docker build -t weather-forecast-api:local "$ROOT"
     docker build -t weather-forecast-frontend:local "$ROOT/app/frontend-app"
@@ -260,20 +326,20 @@ build_and_save_images() {
       docker save registry.k8s.io/metrics-server/metrics-server:v0.9.2 -o "$DEPLOY_DIR/images/metrics-server.tar" || true
   else
     log "Docker is unavailable; expecting prebuilt archives in .deploy/images"
-    for archive in weather-forecast-api.tar weather-forecast-frontend.tar postgres-15.tar minio.tar local-path-provisioner.tar busybox.tar; do
-      [[ -s "$DEPLOY_DIR/images/$archive" ]] || die "Missing image archive: $archive. Start Docker or supply the complete archive set."
-    done
+    require_image_archives
   fi
 }
 
 run_ansible() {
+  local playbook="${1:-site.yml}"
+  if (( $# > 0 )); then shift; fi
   ensure_ssh_pubkey
   [[ -f "$INVENTORY_FILE" ]] || die "Ansible inventory missing."
   export ANSIBLE_CONFIG="$ANSIBLE_DIR/ansible.cfg"
-  ansible-playbook -i "$INVENTORY_FILE" "$ANSIBLE_DIR/site.yml" \
+  ansible-playbook -i "$INVENTORY_FILE" "$ANSIBLE_DIR/$playbook" \
     --private-key "$SSH_KEY_PATH" \
     -e "ansible_ssh_private_key_file=$SSH_KEY_PATH" \
-    -e "k0s_local_binary=${K0S_LOCAL_BINARY:-}"
+    -e "k0s_local_binary=${K0S_LOCAL_BINARY:-}" "$@"
 }
 
 print_endpoints() {
@@ -296,19 +362,76 @@ cmd_check() {
     echo
   fi
 }
-cmd_deploy() {
-  resolve_credentials
-  resolve_cluster_paths
+deployment_preflight() {
   check_tools
   ensure_ssh_pubkey
   check_vpn_and_keystone
   print_quota_summary
+}
+
+check_ci_worker_count() {
+  if [[ -n "${WEATHER_TF_STATE_DIR:-}" && -s "$TF_STATE" ]]; then
+    python3 - "$TF_STATE" "$NAME_PREFIX" "$WORKER_COUNT" <<'PY'
+import json, sys
+from pathlib import Path
+
+path, prefix, workers = sys.argv[1:]
+state = json.loads(Path(path).read_text())
+outputs = state.get("outputs", {})
+control = outputs.get("control_name", {}).get("value")
+if control and control != prefix + "-cp":
+    sys.exit("[deploy] Terraform state belongs to another cluster.")
+previous = len(outputs.get("worker_internal_ips", {}).get("value", []))
+if int(workers) < previous:
+    sys.exit("[deploy] Downscaling requires migrating node-local PVCs and draining nodes first.")
+PY
+  fi
+}
+
+deployment_artifacts() {
+  link_prebuilt_cache
   ensure_k0s_binary
   prepare_k0s_bundle
   build_and_save_images
+}
+
+cmd_deploy() {
+  resolve_credentials
+  resolve_cluster_paths
+  deployment_preflight
+  deployment_artifacts
   terraform_apply
   run_ansible
   print_endpoints
+}
+
+# The same deployment operations can be executed in separate CI stages.
+cmd_deploy_stage() {
+  local stage="${1:-}"
+  resolve_credentials
+  resolve_cluster_paths
+  case "$stage" in
+    preflight)
+      deployment_preflight
+      check_image_source
+      ;;
+    artifacts) deployment_artifacts ;;
+    infrastructure)
+      check_ci_worker_count
+      terraform_apply
+      ;;
+    cluster|application)
+      export K0S_LOCAL_BINARY="$DEPLOY_DIR/k0s"
+      [[ -x "$K0S_LOCAL_BINARY" ]] || die "Run the artifacts stage before Ansible."
+      run_ansible site.yml --tags "$stage"
+      ;;
+    verify)
+      run_ansible verify.yml
+      print_endpoints
+      ;;
+    endpoints) print_endpoints ;;
+    *) die "Unknown deployment stage: $stage" ;;
+  esac
 }
 cmd_status() {
   resolve_credentials
@@ -364,9 +487,10 @@ case "$COMMAND" in
   setup) bash "$ROOT/scripts/setup-deploy-tools.sh" ;;
   check) cmd_check ;;
   deploy) cmd_deploy ;;
+  stage) cmd_deploy_stage "${2:-}" ;;
   status) cmd_status ;;
   update) cmd_update ;;
   scale) cmd_scale ;;
   destroy) cmd_destroy ;;
-  *) die "Unknown command: $COMMAND (setup|check|deploy|status|update|scale|destroy)" ;;
+  *) die "Unknown command: $COMMAND (setup|check|deploy|stage|status|update|scale|destroy)" ;;
 esac

@@ -22,6 +22,8 @@ app/frontend-app/.vite
 infra/terraform/.terraform
 infra/terraform/*.tfstate
 infra/terraform/*.tfstate.*
+infra/terraform/states/
+infra/ansible/inventory*.ini
 .deploy
 .venv
 *.md
