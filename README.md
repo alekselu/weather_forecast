@@ -163,7 +163,8 @@ CONTROL_FLAVOR=m1.small WORKER_FLAVOR=m1.small WORKERS=1 ./deploy.sh deploy
 | `MODEL_PATH` | локальный каталог артефактов |
 | `TRAINING_BACKEND` | `local` или `k8s` |
 | `ARTIFACT_BACKEND` | `local` или `minio` |
-| `TRAINING_PARALLELISM` | число одновременных training tasks |
+| `TRAINING_PARALLELISM` | верхний предел одновременно выполняемых training tasks |
+| `TRAINING_TASKS_PER_WORKER` | целевое число задач на один параллельный слот; `0` оставляет фиксированный параллелизм |
 | `TRAINING_ALGORITHM` | sarimax (по умолчанию) или xgboost |
 | `TRAINING_TUNING_TRIALS` | число Optuna trials на задачу; 0 отключает подбор |
 | `TRAINING_HOURLY_HISTORY_DAYS` | часовая история, по умолчанию 90 дней |
@@ -179,6 +180,8 @@ WORKERS=3 ./deploy.sh scale
 ```
 
 Terraform увеличивает `worker_count` без пересоздания control plane. Ansible присоединяет новые ноды к k0s. Параллелизм задаётся `TRAINING_PARALLELISM` в `k8s/configmap.yaml`. Topology spread распределяет training pods по hostname при наличии ресурсов. Для строгого распределения можно задать `TRAINING_SPREAD_POLICY=DoNotSchedule` и обеспечить свободные CPU и память на обеих нодах.
+
+При `TRAINING_TASKS_PER_WORKER=12` координатор определяет параллелизм по числу реально сформированных задач: `min(TRAINING_PARALLELISM, ceil(tasks / 12))` (не менее одного). Выбранное значение сохраняется в `training_runs.parallelism` при создании задач и переиспользуется при восстановлении run. Например, при пределе 4 наборы из 10, 23 и 46 задач получают соответственно 1, 2 и 4 параллельных слота. Для текущего двухнодового стенда предел оставлен 2. Kubernetes планирует pods в рамках requests/limits; новые VM автоматически не создаются.
 
 ## Проверка масштабируемости
 

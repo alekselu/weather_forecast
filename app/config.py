@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     TRAINING_TUNING_TRIALS: int = Field(0, ge=0)
     TRAINING_HOURLY_HISTORY_DAYS: int = Field(90, ge=2)
     TRAINING_PARALLELISM: int = Field(2, ge=1)
+    TRAINING_TASKS_PER_WORKER: int = Field(0, ge=0)
     TRAINING_SPREAD_POLICY: Literal["ScheduleAnyway", "DoNotSchedule"] = (
         "ScheduleAnyway"
     )

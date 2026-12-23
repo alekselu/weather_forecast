@@ -87,10 +87,22 @@ class TrainingCoordinator:
                                 await fetcher.aclose()
 
                         asyncio.run(ingest())
-                    if not self.registry.create_tasks(run_id, cities):
+                    tasks = self.registry.create_tasks(
+                        run_id,
+                        cities,
+                        tasks_per_worker=settings.TRAINING_TASKS_PER_WORKER,
+                    )
+                    if not tasks:
                         raise RuntimeError(
                             "No weather series have enough observations for training"
                         )
+                    logger.info(
+                        "Training run %s: %s tasks, parallelism=%s (limit=%s)",
+                        run_id,
+                        len(tasks),
+                        self.registry.get_run(run_id).parallelism,
+                        run.parallelism,
+                    )
 
                 backend = get_training_backend()
                 for _ in range(settings.TRAINING_MAX_ATTEMPTS + 1):

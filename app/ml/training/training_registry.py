@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 from contextlib import contextmanager
 from datetime import datetime
@@ -175,7 +176,11 @@ class TrainingRegistry:
             return cities
 
     def create_tasks(
-        self, run_id: int, cities: Iterable[City], granularity: str | None = None
+        self,
+        run_id: int,
+        cities: Iterable[City],
+        granularity: str | None = None,
+        tasks_per_worker: int = 0,
     ) -> list[TrainingTask]:
         created: list[TrainingTask] = []
         granularities = (granularity,) if granularity else tuple(TRAINING_SOURCES)
@@ -209,6 +214,12 @@ class TrainingRegistry:
                         )
                         session.add(task)
                         created.append(task)
+            if tasks_per_worker > 0 and created:
+                # Persist the selected concurrency in the same transaction as
+                # the task list, so retries and coordinator recovery reuse it.
+                run.parallelism = max(
+                    1, min(run.parallelism, math.ceil(len(created) / tasks_per_worker))
+                )
             session.flush()
             for task in created:
                 session.refresh(task)

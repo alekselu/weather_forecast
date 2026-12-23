@@ -106,6 +106,22 @@ def test_task_split_covers_city_and_target(sqlite_env):
     assert {t.granularity for t in tasks} == {"daily", "hourly"}
 
 
+@pytest.mark.parametrize(
+    ("city_count", "granularity", "cap", "expected_parallelism"),
+    [(1, "hourly", 4, 1), (1, None, 4, 2), (2, None, 4, 4), (2, None, 2, 2)],
+)
+def test_adaptive_parallelism_uses_actual_task_count(
+    sqlite_env, city_count, granularity, cap, expected_parallelism
+):
+    registry = TrainingRegistry()
+    run = registry.create_run("full", "manual", cap)
+    tasks = registry.create_tasks(
+        run.id, registry.list_cities()[:city_count], granularity, tasks_per_worker=12
+    )
+    assert tasks
+    assert registry.get_run(run.id).parallelism == expected_parallelism
+
+
 def test_recover_resets_running_tasks(sqlite_env):
     registry = TrainingRegistry()
     run = registry.create_run("full", "manual", 1)
@@ -352,13 +368,16 @@ def test_task_claim_and_retry_are_exclusive(sqlite_env):
     assert registry.claim_task(task.id, "exhausted", 2) is None
 
 
-def test_k8s_job_spreads_across_hosts(sqlite_env, monkeypatch):
+@pytest.mark.parametrize("cap,tasks_per_worker", [(2, 0), (4, 12)])
+def test_k8s_job_spreads_across_hosts(sqlite_env, monkeypatch, cap, tasks_per_worker):
     from app.ml.training.backends import KubernetesTrainingBackend
     from kubernetes import client, config
 
     registry = TrainingRegistry()
-    run = registry.create_run("full", "test", 2)
-    registry.create_tasks(run.id, registry.list_cities()[:1])
+    run = registry.create_run("full", "test", cap)
+    registry.create_tasks(
+        run.id, registry.list_cities()[:1], tasks_per_worker=tasks_per_worker
+    )
     batch = MagicMock()
     batch.list_namespaced_job.return_value.items = []
     batch.read_namespaced_job.return_value.status.conditions = [
