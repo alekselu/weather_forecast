@@ -13,9 +13,18 @@ class CalendarFeatureBuilder:
 
         df = df.copy()
 
-        df["month"] = df["date"].dt.month
-        df["weekday"] = df["date"].dt.weekday
-        df["day_of_year"] = df["date"].dt.dayofyear
+        if "date" not in df.columns:
+            date_source = "datetime"
+        else:
+            date_source = "date"
+
+        if date_source == "datetime":
+            df["hour"] = df[date_source].dt.hour
+            df = CyclicFeatureEncoder.encode(df, "hour", 24)
+
+        df["month"] = df[date_source].dt.month
+        df["weekday"] = df[date_source].dt.weekday
+        df["day_of_year"] = df[date_source].dt.dayofyear
 
         df = CyclicFeatureEncoder.encode(
             df,

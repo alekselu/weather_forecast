@@ -2,6 +2,7 @@ import logging
 from datetime import datetime, timedelta
 
 from app.core.logging import LoggerAdapter
+from app.config import settings
 from app.db.utils import ApiDbProxy
 from app.router.messages.messages import (
     Request,
@@ -12,13 +13,14 @@ from app.router.messages.messages import (
 from app.router.router import AsyncRouter
 from app.utils.geolocation import GeoCoder
 from app.utils.structures import City, Coordinates, Place, TimePeriod
+from dateutil.relativedelta import relativedelta
 
 default_logger = logging.getLogger(__name__)
 logger = LoggerAdapter("CityService", default_logger)
 
 # Сколько дней истории загружать для нового города,
 # если в БД ещё нет ни одного города с данными
-NEW_CITY_HISTORY_DAYS = 30
+NEW_CITY_HISTORY_YEARS = 3
 
 
 class CityService:
@@ -86,15 +88,17 @@ class CityService:
         - Берём минимальную дату среди уже загруженных данных всех городов,
           чтобы новый город имел такой же исторический охват.
         - Если данных ещё нет ни у одного города — загружаем последние
-          NEW_CITY_HISTORY_DAYS дней.
+          NEW_CITY_HISTORY_YEARS лет.
         """
         yesterday = datetime.today().date() - timedelta(days=1)
 
         min_start = self._db.get_min_date_across_cities()
         if min_start is None:
-            start = datetime.today().date() - timedelta(days=NEW_CITY_HISTORY_DAYS)
+            start = datetime.today().date() - relativedelta(
+                years=NEW_CITY_HISTORY_YEARS
+            )
             logger.info(
-                f"No existing weather data — loading last {NEW_CITY_HISTORY_DAYS} days "
+                f"No existing weather data — loading last {NEW_CITY_HISTORY_YEARS} years "
                 f"({start} … {yesterday})"
             )
         else:
@@ -108,16 +112,30 @@ class CityService:
     async def _ingest_data(self, place: Place, time_params: TimeRequestParams) -> None:
         """Запрашивает данные из Open-Meteo и сохраняет в БД."""
         necessary_params = RequiredRequestParams(coords=place.coords)
-        request = Request(necessary_params, time_params, [TimePeriod.DAILY])
+        hourly_start = max(
+            time_params.start_date,
+            time_params.end_date
+            - timedelta(days=settings.TRAINING_HOURLY_HISTORY_DAYS - 1),
+        )
+        requests = [
+            Request(necessary_params, time_params, [TimePeriod.DAILY]),
+            Request(
+                necessary_params,
+                TimeRequestParams(
+                    start_date=hourly_start, end_date=time_params.end_date
+                ),
+                [TimePeriod.HOURLY],
+            ),
+        ]
 
         try:
-            response: PlacedResponseData = await self._router.send_request(request)
-            self._db.insert_into_table(place.city, response)
-            logger.info(
-                f"Ingested {len(response.data.data)} records for '{place.city.name}' "
-                f"({time_params.start_date} … {time_params.end_date})"
-            )
+            for request in requests:
+                response: PlacedResponseData = await self._router.send_request(request)
+                self._db.insert_into_table(place.city, response)
+                logger.info(
+                    f"Ingested {len(response.data.data)} records for '{place.city.name}' "
+                    f"({request.time_params.start_date} – {request.time_params.end_date})"
+                )
         except Exception as e:
             logger.error(f"Failed to ingest data for '{place.city.name}': {e}")
             raise
-

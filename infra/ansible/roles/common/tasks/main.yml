@@ -1,0 +1,83 @@
+---
+- name: Wait for SSH
+  ansible.builtin.wait_for_connection:
+    timeout: 300
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - chrony
+      - curl
+      - ca-certificates
+      - apt-transport-https
+      - python3
+      - tar
+    state: present
+    update_cache: true
+  retries: 5
+  delay: 10
+  register: apt_install
+  until: apt_install is succeeded
+
+- name: Enable chrony
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true
+
+- name: Ensure artifact directory exists
+  ansible.builtin.file:
+    path: /opt/weather-forecast
+    state: directory
+    mode: "0755"
+
+- name: Create k0s airgap image directory
+  ansible.builtin.file:
+    path: /var/lib/k0s/images
+    state: directory
+    mode: "0755"
+
+- name: Check whether the local k0s airgap bundle exists
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../../.deploy/k0s-images.tar"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  register: k0s_airgap_bundle
+
+- name: Check whether k0s controller is already installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/k0scontroller.service
+  register: k0s_controller_unit
+
+- name: Check whether k0s worker is already installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/k0sworker.service
+  register: k0s_worker_unit
+
+- name: Check whether system images are already present on the node
+  ansible.builtin.stat:
+    path: /var/lib/k0s/images/weather-forecast-core.tar
+  register: k0s_airgap_on_node
+
+- name: Deliver system images before starting k0s
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../.deploy/k0s-images.tar"
+    dest: /var/lib/k0s/images/weather-forecast-core.tar
+    mode: "0644"
+  throttle: 1
+  when:
+    - k0s_airgap_bundle.stat.exists
+    - (not k0s_airgap_on_node.stat.exists) or (k0s_airgap_on_node.stat.size | default(0) != k0s_airgap_bundle.stat.size)
+
+- name: Require airgap bundle on new nodes with restricted registries
+  ansible.builtin.fail:
+    msg: >-
+      Missing k0s airgap bundle .deploy/k0s-images.tar.
+      New nodes cannot pull system images from public registries.
+      Run deploy.sh so prepare_k0s_bundle creates the archive, then retry.
+  when:
+    - not k0s_airgap_bundle.stat.exists
+    - not k0s_airgap_on_node.stat.exists
+    - not k0s_controller_unit.stat.exists
+    - not k0s_worker_unit.stat.exists

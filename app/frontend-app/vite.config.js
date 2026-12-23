@@ -10,7 +10,8 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       port: Number.isFinite(port) ? port : 5173,
+      allowedHosts: ['localhost', '127.0.0.1'],
     },
-    base: env.FRONTEND_BASE + '/',
+    base: (env.FRONTEND_BASE || process.env.FRONTEND_BASE || '') + '/',
   }
 })

@@ -29,6 +29,9 @@ from app.ml.predictor import Predictor
 from app.ml.routers import predict, health, retrain
 from app.config import settings
 from app.router.cities import router as cities_router
+from app.ml.training.keys import format_city_key
+import asyncio
+import os
 
 setup_logging()
 default_logger = logging.getLogger(__name__)
@@ -40,35 +43,59 @@ predictor = Predictor(registry)
 scheduler = AsyncIOScheduler()
 
 
+async def _watch_model_versions() -> None:
+    while True:
+        try:
+            registry.set_retraining(await asyncio.to_thread(trainer.is_running))
+            await registry.reload_active_from_store()
+        except Exception:
+            logger.exception("Model version watcher failed")
+        await asyncio.sleep(settings.MODEL_WATCH_INTERVAL_SEC)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.registry = registry
     app.state.predictor = predictor
     app.state.trainer = trainer
     # ── Start ──────────────────────────────────────────────────────────────
-    import os
-
-    ensemble_pkl = os.path.join(settings.MODEL_PATH, "ensemble.pkl")
     print("In life span")
-    if os.path.exists(ensemble_pkl):
+    loaded = await registry.reload_active_from_store()
+    ensemble_pkl = os.path.join(settings.MODEL_PATH, "ensemble.pkl")
+    if not loaded and os.path.exists(ensemble_pkl):
         print(f"Loading saved model from {os.path.abspath(ensemble_pkl)}...")
-        await registry.load_from_disk(settings.MODEL_PATH)
-    else:
-        print("Training model...")
-        await trainer.run()
-    # ── Retraining scheduler ────────────────────────────────────────────
-    scheduler.add_job(
-        trainer.run,
-        trigger="cron",
-        hour=settings.RETRAIN_HOUR,  # e.g. 2 (02:00 UTC)
-        minute=settings.RETRAIN_MINUTE,  # e.g. 0
-        id="retrain",
-        replace_existing=True,
-    )
-    scheduler.start()
+        try:
+            await registry.load_from_disk(settings.MODEL_PATH)
+            loaded = True
+        except Exception:
+            logger.exception("Failed to load legacy ensemble.pkl")
+    skip_train = os.getenv("SKIP_LIFESPAN_TRAINING", "").lower() in {"1", "true", "yes"}
+    if not loaded and settings.AUTO_TRAIN_ON_START and not skip_train:
+        print("Scheduling initial training without blocking API startup...")
+        asyncio.create_task(trainer.run(trigger="startup"))
+    watch_task = asyncio.create_task(_watch_model_versions())
+    # Local Compose keeps an in-process weekly scheduler; Kubernetes uses CronJob.
+    if settings.TRAINING_BACKEND == "local" and not skip_train:
+        scheduler.add_job(
+            trainer.run,
+            trigger="cron",
+            day_of_week="sun",
+            hour=settings.RETRAIN_HOUR,
+            minute=settings.RETRAIN_MINUTE,
+            timezone="Europe/Moscow",
+            id="retrain",
+            replace_existing=True,
+        )
+        scheduler.start()
     yield
     # ── Stopping ──────────────────────────────────────────────────────────
-    scheduler.shutdown(wait=False)
+    watch_task.cancel()
+    try:
+        await watch_task
+    except asyncio.CancelledError:
+        pass
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
     client = get_ml_client()
     await client.aclose()
 
@@ -177,8 +204,14 @@ async def get_forecast(
 
     # ── 3. Geocoding ───────────────────────────────────────────────────
     try:
-        coords = await geocoder.fetch_location_from(City(city, country_code))
-    except LookupError as e:
+        from app.db.utils import ApiDbProxy
+
+        try:
+            db_city = ApiDbProxy().check_city_existence(City(city, country_code))
+            coords = Coordinates(db_city.latitude, db_city.longitude)
+        except ValueError:
+            coords = await geocoder.fetch_location_from(City(city, country_code))
+    except (LookupError, ValueError) as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Geocoder error: {e}")
@@ -193,18 +226,49 @@ async def get_forecast(
         daily=daily_params,
     )
     predict_request = PredictRequest(
-        # latitude=coords.latitude,
-        # longitude=coords.longitude,
-        latitude=59.57,
-        longitude=30.19,
+        latitude=coords.latitude,
+        longitude=coords.longitude,
         start_date=start_date,
         end_date=end_date,
         hourly=hourly_params,
         daily=daily_params,
     )
+    city_key = format_city_key(coords.latitude, coords.longitude)
+    registry_state = req.app.state.registry
+    trainer_state = req.app.state.trainer
+    if registry_state.is_ready() and not registry_state.has_models(
+        city_key, daily_params + hourly_params
+    ):
+        try:
+            from sqlalchemy.exc import IntegrityError
+
+            proxy = ApiDbProxy()
+            place = City(city, country_code)
+            try:
+                db_city = proxy.check_city_existence(place)
+            except ValueError:
+                try:
+                    proxy.insert_city(place, coords)
+                except IntegrityError:
+                    # Another replica inserted the same unique city first.
+                    pass
+                db_city = proxy.check_city_existence(place)
+            result = await trainer_state.reserve(
+                trigger="forecast", scope="city", city_id=db_city.id
+            )
+            if result["status"] == "started":
+                trainer_state.schedule_reserved(result["run_id"])
+            detail = "Model for this city or requested parameter is not ready yet. Retry later."
+        except Exception:
+            logger.exception("Failed to schedule training for %s", city)
+            detail = "Model is unavailable and training could not be scheduled."
+        raise HTTPException(status_code=503, detail=detail)
     try:
-        # payload: ForecastPayload = await ml_client.predict(ml_request)
-        payload: ForecastPayload = ml_client.sync_predict(predict_request, req)
+        payload: ForecastPayload = await asyncio.to_thread(
+            ml_client.sync_predict, predict_request, req
+        )
+    except HTTPException:
+        raise
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 503:
             raise HTTPException(status_code=503, detail="ML model is not available.")
@@ -222,15 +286,3 @@ async def get_forecast(
         coords=str(coords),
         payload=payload,
     )
-
-
-@app.post("/predict", response_model=PredictResponse)
-async def predict(req: PredictRequest, request: Request) -> PredictResponse:
-    print("Reached predict endpoint")
-    predictor = request.app.state.predictor
-    if not request.app.state.registry.is_ready():
-        raise HTTPException(status_code=503, detail="Model not loaded yet")
-    try:
-        return predictor.predict(req)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))

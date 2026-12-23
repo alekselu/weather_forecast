@@ -1,0 +1,144 @@
+---
+- name: Copy Kubernetes manifests
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../k8s/"
+    dest: /opt/weather-forecast/k8s/
+    mode: "0644"
+
+- name: Apply namespace, config and RBAC
+  ansible.builtin.command: "k0s kubectl apply -f /opt/weather-forecast/k8s/{{ item }}"
+  loop:
+    - namespace.yaml
+    - configmap.yaml
+    - rbac.yaml
+
+- name: Check whether the application secret already exists
+  ansible.builtin.command: k0s kubectl -n weather-forecast get secret weather-secret
+  register: existing_secret
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Generate initial credentials if not supplied
+  ansible.builtin.set_fact:
+    initial_postgres_password: "{{ postgres_password | default(lookup('password', '/dev/null length=32 chars=ascii_letters,digits'), true) }}"
+    initial_minio_access_key: "{{ minio_access_key | default('weather', true) }}"
+    initial_minio_secret_key: "{{ minio_secret_key | default(lookup('password', '/dev/null length=32 chars=ascii_letters,digits'), true) }}"
+  when: existing_secret.rc != 0
+  no_log: true
+
+- name: Create initial application secret
+  ansible.builtin.command:
+    argv:
+      - k0s
+      - kubectl
+      - -n
+      - weather-forecast
+      - create
+      - secret
+      - generic
+      - weather-secret
+      - "--from-literal=POSTGRES_PASSWORD={{ initial_postgres_password }}"
+      - "--from-literal=DB_PASSWORD={{ initial_postgres_password }}"
+      - "--from-literal=DATABASE_URL=postgresql+psycopg://weather:{{ initial_postgres_password | urlencode }}@postgres:5432/weather"
+      - "--from-literal=MINIO_ACCESS_KEY={{ initial_minio_access_key }}"
+      - "--from-literal=MINIO_SECRET_KEY={{ initial_minio_secret_key }}"
+  when: existing_secret.rc != 0
+  no_log: true
+
+- name: Deploy data stores
+  ansible.builtin.command: "k0s kubectl apply -f /opt/weather-forecast/k8s/{{ item }}"
+  loop:
+    - postgres.yaml
+    - minio.yaml
+
+- name: Wait for Postgres
+  ansible.builtin.command: k0s kubectl -n weather-forecast rollout status statefulset/postgres --timeout=180s
+  changed_when: false
+
+- name: Wait for MinIO
+  ansible.builtin.command: k0s kubectl -n weather-forecast rollout status deployment/minio --timeout=180s
+  changed_when: false
+
+- name: Delete previous migration job if it exists
+  ansible.builtin.command: k0s kubectl -n weather-forecast delete job alembic-migrate --ignore-not-found
+  changed_when: false
+
+- name: Run Alembic migrations
+  ansible.builtin.command: k0s kubectl apply -f /opt/weather-forecast/k8s/migrate-job.yaml
+
+- name: Wait for migrations
+  ansible.builtin.command: k0s kubectl -n weather-forecast wait --for=condition=complete job/alembic-migrate --timeout=180s
+  changed_when: false
+
+- name: Deploy application workloads
+  ansible.builtin.command: "k0s kubectl apply -f /opt/weather-forecast/k8s/{{ item }}"
+  loop:
+    - api.yaml
+    - frontend.yaml
+    - cronjobs.yaml
+
+- name: Roll out deployment only when its imported image changes
+  ansible.builtin.command:
+    argv:
+      - k0s
+      - kubectl
+      - -n
+      - weather-forecast
+      - patch
+      - deployment
+      - "{{ item.name }}"
+      - --type=merge
+      - -p
+      - "{{ {'spec': {'template': {'metadata': {'annotations': {'weather-forecast/image-revision': item.revision}}}}} | to_json }}"
+  loop:
+    - { name: api, revision: "{{ api_image_revision }}" }
+    - { name: frontend, revision: "{{ frontend_image_revision }}" }
+  register: image_rollout
+  changed_when: "'(no change)' not in image_rollout.stdout"
+
+- name: Wait for frontend
+  ansible.builtin.command: k0s kubectl -n weather-forecast rollout status deployment/frontend --timeout=180s
+  changed_when: false
+
+- name: Delete previous bootstrap job if present
+  ansible.builtin.command: k0s kubectl -n weather-forecast delete job bootstrap --ignore-not-found
+  changed_when: false
+
+- name: Run bootstrap
+  ansible.builtin.command: k0s kubectl apply -f /opt/weather-forecast/k8s/bootstrap-job.yaml
+
+- name: Wait for bootstrap
+  ansible.builtin.command: k0s kubectl -n weather-forecast wait --for=condition=complete job/bootstrap --timeout={{ bootstrap_timeout_seconds }}s
+  changed_when: false
+
+- name: Wait for API after model bootstrap
+  ansible.builtin.command: k0s kubectl -n weather-forecast rollout status deployment/api --timeout=180s
+  changed_when: false
+
+- name: Ensure NodePort is reachable on localhost or node IP
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:30080/ready"
+    status_code: 200
+  retries: 18
+  delay: 5
+  register: smoke
+  until: smoke.status == 200
+  failed_when: false
+
+- name: Fallback smoke check via node Internal IP
+  ansible.builtin.uri:
+    url: "http://{{ internal_ip | default(ansible_host) }}:30080/ready"
+    status_code: 200
+  retries: 6
+  delay: 5
+  register: smoke_fallback
+  until: smoke_fallback.status == 200
+  when: smoke.status | default(0) != 200
+  failed_when: false
+
+- name: Fail deploy when inference is not ready
+  ansible.builtin.assert:
+    that:
+      - (smoke.status | default(0) == 200) or (smoke_fallback.status | default(0) == 200)
+    fail_msg: "API /ready did not return HTTP 200 with a loaded model. Check the bootstrap Job and weather-train pods."

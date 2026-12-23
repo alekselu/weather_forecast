@@ -45,7 +45,7 @@ class MLClient:
         if not request.app.state.registry.is_ready():
             error_msg = "Model not loaded yet"
             logger.error(error_msg)
-            raise HTTPException(status_code=425, detail=error_msg)
+            raise HTTPException(status_code=503, detail=error_msg)
         try:
             response = predictor.predict(req)
             return ForecastPayload(

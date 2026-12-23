@@ -3,13 +3,67 @@ server {
     server_name ${SERVER_NAME};
     resolver 127.0.0.11 valid=30s;
 
-    location ${BACKEND_BASE} {
+    location /forecast {
         set $backend "http://app:8000";
         proxy_pass $backend;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /health {
+        set $backend "http://app:8000";
+        proxy_pass $backend;
+        proxy_set_header Host $host;
+    }
+
+    location /ready {
+        set $backend "http://app:8000";
+        proxy_pass $backend;
+        proxy_set_header Host $host;
+    }
+
+    location /live {
+        set $backend "http://app:8000";
+        proxy_pass $backend;
+        proxy_set_header Host $host;
+    }
+
+    location /predict {
+        set $backend "http://app:8000";
+        proxy_pass $backend;
+        proxy_set_header Host $host;
+    }
+
+    location /retrain {
+        set $backend "http://app:8000";
+        proxy_pass $backend;
+        proxy_set_header Host $host;
+    }
+
+    location /cities {
+        set $backend "http://app:8000";
+        proxy_pass $backend;
+        proxy_set_header Host $host;
+    }
+
+    location /models {
+        set $backend "http://app:8000";
+        proxy_pass $backend;
+        proxy_set_header Host $host;
+    }
+
+    location /docs {
+        set $backend "http://app:8000";
+        proxy_pass $backend;
+        proxy_set_header Host $host;
+    }
+
+    location /openapi.json {
+        set $backend "http://app:8000";
+        proxy_pass $backend;
+        proxy_set_header Host $host;
     }
 
     location ${FRONTEND_BASE} {

@@ -1,0 +1,11 @@
+[control]
+${control_name} ansible_host=${control_ip} ansible_user=ubuntu internal_ip=${control_internal_ip}
+
+[workers]
+%{ for worker in workers ~}
+${worker.name} ansible_host=${worker.ip} ansible_user=ubuntu
+%{ endfor ~}
+
+[k0s_cluster:children]
+control
+workers

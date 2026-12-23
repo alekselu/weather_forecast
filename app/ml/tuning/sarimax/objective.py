@@ -34,6 +34,8 @@ class SARIMAXObjective:
                 model = SARIMAXForecaster(
                     order=order,
                 )
+                if "datetime" in X_train.columns:
+                    model.exog_cols += ["hour_sin", "hour_cos"]
                 model.fit(
                     X_train,
                     y_train,

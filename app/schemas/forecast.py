@@ -84,5 +84,5 @@ class HealthResponse(BaseModel):
 
 
 class RetrainResponse(BaseModel):
-    status: str  # "started" | "already_running"
+    status: str  # "started" | "already_running" | "rolled_back"
     message: str

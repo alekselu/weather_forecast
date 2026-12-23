@@ -10,6 +10,7 @@
 
 Реальное обучение и Postgres не нужны.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -18,8 +19,11 @@ import pytest_asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 from httpx import ASGITransport, AsyncClient
 
-from conftest import FakeRegistryReady, FakeRegistryNotReady, FakeRegistryRetraining
-
+from tests.conftest import (
+    FakeRegistryReady,
+    FakeRegistryNotReady,
+    FakeRegistryRetraining,
+)
 
 # ── Дополнительные фейки, специфичные для ML-тестов ────────────────────────
 
@@ -27,10 +31,23 @@ from conftest import FakeRegistryReady, FakeRegistryNotReady, FakeRegistryRetrai
 class FakeTrainer:
     """Не запускает реальное обучение; фиксирует факт вызова."""
 
-    called: bool = False
-    should_report_running: bool = False
+    def __init__(self, running: bool = False) -> None:
+        self.called = False
+        self.should_report_running = running
 
-    async def run(self) -> None:
+    def is_running(self) -> bool:
+        return self.should_report_running
+
+    async def reserve(self, **kwargs):
+        return {
+            "status": "already_running" if self.is_running() else "started",
+            "run_id": 1,
+        }
+
+    async def execute_reserved(self, run_id):
+        self.called = True
+
+    async def run(self, *args, **kwargs) -> None:
         self.called = True
 
 
@@ -48,11 +65,15 @@ def fake_predict_response(daily_keys=(), hourly_keys=(), n_daily=7, n_hourly=72)
 @pytest_asyncio.fixture
 async def ml_client_ready(fake_geocoder):
     from app.main import app
-    from app.dependencies import get_geo_coder, get_model_registry
+    from app.dependencies import get_model_registry
+    from app.utils.geolocation import get_geo_coder
+
+    from tests.conftest import FakePredictor, FakeTrainer, bind_app_state
 
     reg = FakeRegistryReady()
     app.dependency_overrides[get_geo_coder] = lambda: fake_geocoder
     app.dependency_overrides[get_model_registry] = lambda: reg
+    bind_app_state(reg, trainer=FakeTrainer(), predictor=FakePredictor())
 
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
@@ -65,11 +86,14 @@ async def ml_client_ready(fake_geocoder):
 @pytest_asyncio.fixture
 async def ml_client_not_ready(fake_geocoder):
     from app.main import app
-    from app.dependencies import get_geo_coder, get_model_registry
+    from app.dependencies import get_model_registry
+    from app.utils.geolocation import get_geo_coder
+    from tests.conftest import FakePredictor, FakeTrainer, bind_app_state
 
     reg = FakeRegistryNotReady()
     app.dependency_overrides[get_geo_coder] = lambda: fake_geocoder
     app.dependency_overrides[get_model_registry] = lambda: reg
+    bind_app_state(reg, trainer=FakeTrainer(), predictor=FakePredictor())
 
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
@@ -82,11 +106,14 @@ async def ml_client_not_ready(fake_geocoder):
 @pytest_asyncio.fixture
 async def ml_client_retraining(fake_geocoder):
     from app.main import app
-    from app.dependencies import get_geo_coder, get_model_registry
+    from app.dependencies import get_model_registry
+    from app.utils.geolocation import get_geo_coder
+    from tests.conftest import FakePredictor, FakeTrainer, bind_app_state
 
     reg = FakeRegistryRetraining()
     app.dependency_overrides[get_geo_coder] = lambda: fake_geocoder
     app.dependency_overrides[get_model_registry] = lambda: reg
+    bind_app_state(reg, trainer=FakeTrainer(running=True), predictor=FakePredictor())
 
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
@@ -286,6 +313,7 @@ class TestRetrainEndpoint:
         from app.dependencies import get_trainer
 
         fake_trainer = FakeTrainer()
+        app.state.trainer = fake_trainer
         app.dependency_overrides[get_trainer] = lambda: fake_trainer
         try:
             resp = await ml_client_ready.post("/retrain")
@@ -298,7 +326,9 @@ class TestRetrainEndpoint:
         from app.main import app
         from app.dependencies import get_trainer
 
-        app.dependency_overrides[get_trainer] = lambda: FakeTrainer()
+        fake_trainer = FakeTrainer()
+        app.state.trainer = fake_trainer
+        app.dependency_overrides[get_trainer] = lambda: fake_trainer
         try:
             body = (await ml_client_ready.post("/retrain")).json()
             assert "status" in body
@@ -312,6 +342,7 @@ class TestRetrainEndpoint:
         from app.dependencies import get_trainer
 
         fake_trainer = FakeTrainer()
+        app.state.trainer = fake_trainer
         app.dependency_overrides[get_trainer] = lambda: fake_trainer
         try:
             await ml_client_ready.post("/retrain")
@@ -331,7 +362,8 @@ class TestRetrainEndpoint:
         from app.main import app
         from app.dependencies import get_trainer
 
-        fake_trainer = FakeTrainer()
+        fake_trainer = FakeTrainer(running=True)
+        app.state.trainer = fake_trainer
         app.dependency_overrides[get_trainer] = lambda: fake_trainer
         try:
             body = (await ml_client_retraining.post("/retrain")).json()
@@ -347,7 +379,8 @@ class TestRetrainEndpoint:
         from app.main import app
         from app.dependencies import get_trainer
 
-        fake_trainer = FakeTrainer()
+        fake_trainer = FakeTrainer(running=True)
+        app.state.trainer = fake_trainer
         app.dependency_overrides[get_trainer] = lambda: fake_trainer
         try:
             await ml_client_retraining.post("/retrain")

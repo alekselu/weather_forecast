@@ -10,7 +10,30 @@ from app.utils.structures import City, Coordinates
 router = APIRouter(prefix="/cities", tags=["cities"])
 
 
+async def _ingest_and_train_city(service: CityService, city: City, coords) -> None:
+    try:
+        from app.db.utils import ApiDbProxy
+        from app.main import trainer
+
+        db_city = ApiDbProxy().check_city_existence(city)
+        result = await trainer.reserve(
+            trigger="cities", scope="city", city_id=db_city.id
+        )
+        if result["status"] == "started":
+            await trainer.execute_reserved(result["run_id"])
+        else:
+            # Store observations even if another run currently owns publishing.
+            await service.ingest_data_for_city(city, coords)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception(
+            "Failed to start city training after ingest for %s", city.name
+        )
+
+
 # ── Schemas ──────────────────────────────────────────────────────────────────
+
 
 class AddCityRequest(BaseModel):
     name: str = Field(..., example="Москва")
@@ -27,6 +50,7 @@ class AddCityResponse(BaseModel):
 
 # ── Dependencies ─────────────────────────────────────────────────────────────
 
+
 def get_db_proxy() -> ApiDbProxy:
     return ApiDbProxy()
 
@@ -36,6 +60,7 @@ def get_async_router() -> AsyncRouter:
 
 
 # ── Endpoint ──────────────────────────────────────────────────────────────────
+
 
 @router.post(
     "",
@@ -79,8 +104,8 @@ async def add_city(
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-    # Фоновая задача: загрузка данных из Open-Meteo
-    background_tasks.add_task(service.ingest_data_for_city, city, coords)
+    # Фоновая задача: загрузка данных из Open-Meteo и обучение моделей города
+    background_tasks.add_task(_ingest_and_train_city, service, city, coords)
 
     return AddCityResponse(
         name=city.name,
@@ -89,4 +114,3 @@ async def add_city(
         longitude=coords.longitude,
         message="City added. Historical data ingestion started in background.",
     )
-

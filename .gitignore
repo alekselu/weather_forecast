@@ -2,6 +2,34 @@
 .vscode
 pyproject.toml
 .env
+.env.local
 __*pycache__*
 .github
 .refact
+*.pkl
+/models/
+/ml_models/
+.pytest_cache
+.pytest_weather.db
+tests/.models/
+
+# Secrets and cluster access
+*.ovpn
+secrets/
+*.kubeconfig
+kubeconfig
+id_rsa
+id_ed25519
+*.pem
+
+# Terraform / Ansible
+infra/terraform/.terraform/
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.*
+infra/terraform/states/
+infra/terraform/*.tfvars
+!infra/terraform/terraform.tfvars.example
+infra/ansible/inventory.ini
+infra/ansible/inventory.*.ini
+infra/ansible/*.retry
+.deploy/

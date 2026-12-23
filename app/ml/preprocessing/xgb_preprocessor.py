@@ -27,28 +27,20 @@ class XGBPreprocessor(DatasetPreprocessor):
         y: pd.Series,
     ):
         df = self.calendar_builder.transform(X.copy())
-        print("Before target", len(X), len(y))
         df["target"] = pd.to_numeric(y.values, errors="coerce")
-        print(f"{df['target'].dtype = }")
         grouped = df.groupby(self.city_column)
         for lag in self.lags:
             df[f"lag_{lag}"] = grouped["target"].shift(lag)
         for window in self.rolling_windows:
-            df[f"roll_mean_{window}"] = (
-                grouped["target"]
-                .shift(1)
-                .rolling(window)
-                .mean()
-                .reset_index(level=0, drop=True)
+            df[f"roll_mean_{window}"] = grouped["target"].transform(
+                lambda series: series.shift(1).rolling(window).mean()
             )
-            df[f"roll_std_{window}"] = (
-                grouped["target"]
-                .shift(1)
-                .rolling(window)
-                .std()
-                .reset_index(level=0, drop=True)
+            df[f"roll_std_{window}"] = grouped["target"].transform(
+                lambda series: series.shift(1).rolling(window).std()
             )
-        # df["diff_1"] = grouped["target"].shift(1).diff(1)
-        df["diff_1"] = grouped["target"].shift(1).diff(1)
-        dropped = df.dropna().drop(columns=["date"], errors="ignore")
+        # df["diff_1"] = grouped["target"].transform(lambda series: series.shift(1).diff(1))
+        df["diff_1"] = grouped["target"].transform(
+            lambda series: series.shift(1).diff(1)
+        )
+        dropped = df.dropna().drop(columns=["date", "datetime"], errors="ignore")
         return dropped.drop(columns=["target"]), dropped["target"]

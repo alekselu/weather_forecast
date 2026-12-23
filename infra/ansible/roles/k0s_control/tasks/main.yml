@@ -1,0 +1,121 @@
+---
+- name: Check whether a k0s controller service already exists
+  ansible.builtin.stat:
+    path: /etc/systemd/system/k0scontroller.service
+  register: existing_controller_service
+
+- name: Check whether a k0s worker service already exists
+  ansible.builtin.stat:
+    path: /etc/systemd/system/k0sworker.service
+  register: existing_worker_service
+
+- name: Stop if the inventory control node is a worker-only VM
+  ansible.builtin.assert:
+    that: not (existing_worker_service.stat.exists and not existing_controller_service.stat.exists)
+    fail_msg: "Existing k0s worker service found on control VM without a controller. Correct the inventory before deploying."
+
+- name: Check whether k0s binary exists
+  ansible.builtin.stat:
+    path: /usr/local/bin/k0s
+  register: k0s_bin
+
+- name: Copy k0s binary from Ansible controller cache
+  ansible.builtin.copy:
+    src: "{{ k0s_local_binary }}"
+    dest: /usr/local/bin/k0s
+    mode: "0755"
+  when:
+    - not k0s_bin.stat.exists
+    - k0s_local_binary | length > 0
+
+- name: Download k0s on controller when missing
+  ansible.builtin.get_url:
+    url: "https://github.com/k0sproject/k0s/releases/download/{{ k0s_version }}/k0s-{{ k0s_version }}-amd64"
+    dest: /usr/local/bin/k0s
+    mode: "0755"
+  when:
+    - not k0s_bin.stat.exists
+    - k0s_local_binary | length == 0
+  register: k0s_download
+  failed_when: false
+
+- name: Fail if k0s is still missing
+  ansible.builtin.stat:
+    path: /usr/local/bin/k0s
+  register: k0s_bin_after
+
+- name: Abort when k0s binary is unavailable
+  ansible.builtin.fail:
+    msg: "k0s binary is missing. Provide k0s_local_binary or restore outbound internet."
+  when: not k0s_bin_after.stat.exists
+
+- name: Detect an already configured controller
+  ansible.builtin.stat:
+    path: /etc/systemd/system/k0scontroller.service
+  register: controller_service
+
+- name: Create k0s configuration directory for new clusters
+  ansible.builtin.file:
+    path: /etc/k0s
+    state: directory
+    mode: "0755"
+  when: not controller_service.stat.exists
+
+- name: Use VXLAN networking for new clusters
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/files/k0s.yaml"
+    dest: /etc/k0s/k0s.yaml
+    mode: "0644"
+  when: not controller_service.stat.exists
+
+- name: Install k0s controller service
+  ansible.builtin.command: k0s install controller --enable-worker --config /etc/k0s/k0s.yaml
+  args:
+    creates: /etc/systemd/system/k0scontroller.service
+
+- name: Start k0s controller
+  ansible.builtin.service:
+    name: k0scontroller
+    state: started
+    enabled: true
+
+- name: Wait for Kubernetes API
+  ansible.builtin.command: k0s kubectl get --raw=/readyz
+  register: k0s_ready
+  retries: 30
+  delay: 5
+  until: k0s_ready.rc == 0
+  changed_when: false
+
+- name: Allow workloads on the control-plane worker
+  ansible.builtin.command: >
+    k0s kubectl taint nodes --all node-role.kubernetes.io/control-plane:NoSchedule-
+  register: untaint_cp
+  changed_when: "'untainted' in (untaint_cp.stdout | default(''))"
+  failed_when: false
+
+- name: Create worker join token
+  ansible.builtin.command: k0s token create --role=worker --expiry=24h
+  register: worker_token
+  no_log: true
+  changed_when: true
+
+- name: Save worker token on controller
+  ansible.builtin.copy:
+    dest: /opt/weather-forecast/worker-token
+    content: "{{ worker_token.stdout }}"
+    mode: "0600"
+  no_log: true
+
+- name: Remember token for workers
+  ansible.builtin.set_fact:
+    k0s_worker_token: "{{ worker_token.stdout }}"
+  no_log: true
+
+- name: Publish token to workers
+  ansible.builtin.add_host:
+    name: "{{ item }}"
+    k0s_worker_token: "{{ worker_token.stdout }}"
+    groups: workers
+  loop: "{{ groups.get('workers', []) }}"
+  no_log: true

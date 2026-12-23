@@ -4,6 +4,7 @@ Shared pytest fixtures for all test layers.
 
 from __future__ import annotations
 
+import os
 from datetime import date
 import pytest
 import pytest_asyncio
@@ -11,12 +12,39 @@ from httpx import ASGITransport, AsyncClient
 import pandas as pd
 import numpy as np
 from fastapi.testclient import TestClient
-from app.main import app, get_geo_coder
-from app.utils.geolocation import GeoCoder
 from unittest.mock import AsyncMock, MagicMock
 import sys
 from pathlib import Path
 from asgi_lifespan import LifespanManager
+
+os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///./.pytest_weather.db")
+os.environ.setdefault("POSTGRES_HOST", "localhost")
+os.environ.setdefault("POSTGRES_PORT", "5432")
+os.environ.setdefault("POSTGRES_DB", "weather")
+os.environ.setdefault("POSTGRES_USER", "admin")
+os.environ.setdefault("POSTGRES_PASSWORD", "admin")
+os.environ.setdefault("ML_SERVICE_URL", "http://localhost:8000")
+os.environ.setdefault("MODEL_PATH", str(Path(__file__).resolve().parent / ".models"))
+os.environ.setdefault("TRAINING_BACKEND", "local")
+os.environ.setdefault("ARTIFACT_BACKEND", "local")
+os.environ.setdefault("SKIP_LIFESPAN_TRAINING", "1")
+os.environ.setdefault("AUTO_TRAIN_ON_START", "false")
+
+from app.db.base import Base
+from app.db.models import city as city_model  # noqa: F401
+from app.db.models import training as training_model  # noqa: F401
+from app.db.models import weather_daily as weather_daily_model  # noqa: F401
+from app.db.models import weather_hourly as weather_hourly_model  # noqa: F401
+from app.db.session import get_db_connections
+from app.main import app, get_geo_coder
+from app.schemas.forecast import PredictResponse
+from app.utils.geolocation import GeoCoder
+
+get_db_connections().engine.dispose()
+from sqlalchemy import create_engine
+
+_TEST_ENGINE = create_engine(os.environ["DATABASE_URL"])
+Base.metadata.create_all(_TEST_ENGINE)
 
 # ── Paths ───────────────────────────────────────────────────────────────────
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -188,6 +216,12 @@ class _BaseRegistry:
     def is_ready(self) -> bool:
         raise NotImplementedError
 
+    def has_city(self, city_key: str) -> bool:
+        return self.is_ready()
+
+    def has_models(self, city_key: str, targets: list[str]) -> bool:
+        return self.is_ready()
+
     @property
     def active(self):
         raise NotImplementedError
@@ -224,6 +258,53 @@ class FakeRegistryRetraining(_BaseRegistry):
         return MagicMock()
 
 
+class FakePredictor:
+    def predict(self, request):
+        days = (request.end_date - request.start_date).days + 1
+        result = PredictResponse()
+        for param in request.daily:
+            result.daily[param] = [float(i) for i in range(days)]
+        for param in request.hourly:
+            result.hourly[param] = [float(i) for i in range(days * 24)]
+        return result
+
+
+class FakeTrainer:
+    def __init__(self, running: bool = False) -> None:
+        self.called = False
+        self._running = running
+
+    def is_running(self) -> bool:
+        return self._running
+
+    async def reserve(self, **kwargs):
+        return {
+            "status": "already_running" if self.is_running() else "started",
+            "run_id": 1,
+        }
+
+    async def execute_reserved(self, run_id):
+        self.called = True
+
+    async def run(self, *args, **kwargs) -> dict:
+        self.called = True
+        return {"status": "started"}
+
+    async def run_city(self, *args, **kwargs) -> dict:
+        self.called = True
+        return {"status": "started"}
+
+
+def bind_app_state(registry, trainer=None, predictor=None) -> None:
+    from app.main import app as fastapi_app
+    from app.main import predictor as default_predictor
+    from app.main import trainer as default_trainer
+
+    fastapi_app.state.registry = registry
+    fastapi_app.state.predictor = predictor or FakePredictor()
+    fastapi_app.state.trainer = trainer or default_trainer
+
+
 @pytest.fixture(scope="session")
 def fake_registry_ready():
     return FakeRegistryReady()
@@ -248,13 +329,15 @@ def fake_registry_retraining():
 async def client(fake_geocoder, fake_registry_ready):
     """Client: GeoCoder and Registry work as intended."""
     from app.main import app as _app, predictor
-    from app.dependencies import get_geo_coder, get_model_registry, get_ml_client
+    from app.dependencies import get_model_registry, get_ml_client
+    from app.utils.geolocation import get_geo_coder
 
     _app.dependency_overrides[get_geo_coder] = lambda: fake_geocoder
     _app.dependency_overrides[get_model_registry] = lambda: fake_registry_ready
     # app.dependency_overrides[get_ml_client] = lambda: fake_ml_client
 
     async with LifespanManager(_app):
+        bind_app_state(fake_registry_ready, predictor=FakePredictor())
         async with AsyncClient(
             transport=ASGITransport(app=_app),
             base_url="http://localhost:8000",
@@ -272,10 +355,12 @@ async def client(fake_geocoder, fake_registry_ready):
 async def client_no_model(fake_geocoder, fake_registry_not_ready):
     """Client: model not loaded -> expecting 503."""
     from app.main import app
-    from app.dependencies import get_geo_coder, get_model_registry
+    from app.dependencies import get_model_registry
+    from app.utils.geolocation import get_geo_coder
 
     app.dependency_overrides[get_geo_coder] = lambda: fake_geocoder
     app.dependency_overrides[get_model_registry] = lambda: fake_registry_not_ready
+    bind_app_state(fake_registry_not_ready, predictor=FakePredictor())
 
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
@@ -289,10 +374,16 @@ async def client_no_model(fake_geocoder, fake_registry_not_ready):
 async def client_retraining(fake_geocoder, fake_registry_retraining):
     """Client: retraining in process."""
     from app.main import app
-    from app.dependencies import get_geo_coder, get_model_registry
+    from app.dependencies import get_model_registry
+    from app.utils.geolocation import get_geo_coder
 
     app.dependency_overrides[get_geo_coder] = lambda: fake_geocoder
     app.dependency_overrides[get_model_registry] = lambda: fake_registry_retraining
+    bind_app_state(
+        fake_registry_retraining,
+        trainer=FakeTrainer(running=True),
+        predictor=FakePredictor(),
+    )
 
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"

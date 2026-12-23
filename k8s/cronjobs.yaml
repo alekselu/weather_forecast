@@ -1,0 +1,107 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: retrain
+  namespace: weather-forecast
+spec:
+  schedule: "0 2 * * 0"
+  timeZone: Europe/Moscow
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: weather-trainer
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+          containers:
+            - name: coordinator
+              image: weather-forecast-api:local
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "app.ml.training.coordinator_main", "--scope", "full", "--trigger", "cron"]
+              envFrom:
+                - configMapRef:
+                    name: weather-config
+                - secretRef:
+                    name: weather-secret
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: 500m
+                  memory: 768Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: weather-update
+  namespace: weather-forecast
+spec:
+  schedule: "0 6 * * *"
+  timeZone: Europe/Moscow
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: update
+              image: weather-forecast-api:local
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "app.update_data.update_data"]
+              envFrom:
+                - configMapRef:
+                    name: weather-config
+                - secretRef:
+                    name: weather-secret
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 300m
+                  memory: 384Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: recover-training
+  namespace: weather-forecast
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: weather-trainer
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+          containers:
+            - name: recover
+              image: weather-forecast-api:local
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "app.ml.training.coordinator_main", "--recover"]
+              envFrom:
+                - configMapRef:
+                    name: weather-config
+                - secretRef:
+                    name: weather-secret
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: "1"
+                  memory: 1536Mi

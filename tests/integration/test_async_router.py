@@ -14,6 +14,7 @@ AsyncRouter обращается к Open-Meteo API — в тестах httpx п�
 SQLAlchemy Session мокируется для случаев, когда router обращается
 к БД за историей (если архитектура предполагает это).
 """
+
 from __future__ import annotations
 
 import json
@@ -25,7 +26,7 @@ import httpx
 import pandas as pd
 import pytest
 
-from app.router.async_router import AsyncRouter
+from app.router.router import AsyncRouter
 from app.router.messages.messages import (
     Request,
     RequiredRequestParams,
@@ -319,7 +320,9 @@ class TestAsyncRouterWithCSVData:
     def df(self) -> pd.DataFrame:
         if not CSV_PATH.exists():
             pytest.skip(f"CSV не найден: {CSV_PATH}")
-        df = pd.read_csv(CSV_PATH, parse_dates=["date"])
+        df = pd.read_csv(CSV_PATH, parse_dates=["time"]).rename(
+            columns={"time": "date"}
+        )
         return df.sort_values("date").reset_index(drop=True)
 
     @pytest.fixture(scope="class")

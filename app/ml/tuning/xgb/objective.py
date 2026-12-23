@@ -20,6 +20,8 @@ class XGBObjective:
 
     def __call__(self, trial):
         params = {
+            "n_jobs": 1,
+            "random_state": 42,
             "n_estimators": trial.suggest_int("n_estimators", 100, 1000),
             "max_depth": trial.suggest_int("max_depth", 3, 10),
             "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),

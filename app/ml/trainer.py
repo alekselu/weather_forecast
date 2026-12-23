@@ -1,4 +1,5 @@
 """Background retraining + atomic model swap."""
+
 import asyncio
 import logging
 import datetime
@@ -14,6 +15,9 @@ from app.params import DAILY_PARAMS
 import pandas as pd
 from pathlib import Path
 from app.ml.tuning.sarimax.tuner import SARIMAXTuner
+from app.ml.training.coordinator import TrainingCoordinator
+from app.ml.training.keys import format_city_key
+from app.ml.training.training_registry import TrainingRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -25,30 +29,88 @@ class Trainer:
     def __init__(self, registry: ModelRegistry, model_path: str) -> None:
         self._registry = registry
         self._model_path = model_path
+        self._training_registry = None
+        self._tasks: set[asyncio.Task] = set()
 
-    async def run(self) -> None:
-        """Launched by planner (APScheduler) or POST /retrain."""
+    def _runs(self) -> TrainingRegistry:
+        if self._training_registry is None:
+            self._training_registry = TrainingRegistry()
+        return self._training_registry
+
+    def is_running(self) -> bool:
+        try:
+            active = self._runs().has_active_run()
+        except Exception:
+            logger.exception("Cannot read training status from database")
+            return self._registry.retraining
+        self._registry.set_retraining(active)
+        return active
+
+    async def reserve(
+        self, trigger: str = "manual", scope: str = "full", city_id: int | None = None
+    ) -> dict:
+        return await asyncio.to_thread(
+            lambda: TrainingCoordinator().start_run(
+                trigger=trigger, scope=scope, city_id=city_id, execute=False
+            )
+        )
+
+    async def execute_reserved(self, run_id: int) -> None:
+        try:
+            await asyncio.to_thread(lambda: TrainingCoordinator().execute_run(run_id))
+            await self._registry.reload_active_from_store()
+        except Exception:
+            logger.exception("Training run %s failed", run_id)
+        finally:
+            self.is_running()
+
+    def schedule_reserved(self, run_id: int) -> None:
+        task = asyncio.create_task(self.execute_reserved(run_id))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def run(
+        self, trigger: str = "manual", scope: str = "full", city_id: int | None = None
+    ) -> dict:
+        """Launched by planner, POST /retrain, bootstrap or city onboarding."""
         started = await self._registry.begin_retraining()
         if not started:
             logger.warning("Retraining already in progress, skipping.")
-            return
+            return {"status": "already_running"}
         logger.info("Retraining started.")
         loop = asyncio.get_running_loop()
         try:
-            new_ensemble = await loop.run_in_executor(
-                None,  # ThreadPoolExecutor by default
-                self._train_blocking,
+            result = await loop.run_in_executor(
+                None,
+                lambda: TrainingCoordinator().start_run(
+                    scope=scope,
+                    trigger=trigger,
+                    city_id=city_id,
+                    execute=True,
+                ),
             )
-            version = datetime.datetime.now(datetime.timezone.utc).strftime(
-                "%Y%m%dT%H%M%S"
-            )
-            self._registry.set_staging(new_ensemble)
-            await self._registry.promote(version)
-            self._save(new_ensemble, version)
-            logger.info("Retraining complete. New version: %s", version)
+            if result.get("status") == "already_running":
+                await self._registry.abort_retraining()
+                return result
+            if result.get("status") == "failed":
+                await self._registry.abort_retraining()
+                return result
+            loaded = await self._registry.reload_active_from_store()
+            if not loaded:
+                raise RuntimeError(
+                    "Training finished but active model could not be loaded"
+                )
+            async with self._registry._lock:
+                self._registry._retraining = False
+            logger.info("Retraining complete. Result: %s", result)
+            return result
         except Exception as e:
             logger.exception("Retraining failed: %s", e)
             await self._registry.abort_retraining()
+            return {"status": "failed", "error": str(e)}
+
+    async def run_city(self, city_id: int, trigger: str = "city") -> dict:
+        return await self.run(trigger=trigger, scope="city", city_id=city_id)
 
     def _train_blocking(self) -> ForecasterGate:
         """
@@ -61,18 +123,14 @@ class Trainer:
         from app.ml.models.xgb_forecaster import XGBForecaster
         from app.ml.tuning.xgb.tuner import XGBTuner
 
-        # ... загрузить данные из БД, обучить, вернуть новый ансамбль
-        # WARNING берем данные из файла, пока их нет в БД
         conn = get_db_connections()
         with conn.session_scope() as session:
             stmt = select(
                 WeatherDaily.date,
-                # информация о городе
                 City.id.label("city_id"),
                 City.name.label("city_name"),
                 City.latitude,
                 City.longitude,
-                # погодные данные
                 WeatherDaily.temperature_2m_mean,
                 WeatherDaily.temperature_2m_min,
                 WeatherDaily.temperature_2m_max,
@@ -95,16 +153,7 @@ class Trainer:
                 parse_dates={"date": "%Y-%m-%d"},
             )
         logger.info("Training...")
-        # df = pd.read_csv(
-        #     Path(__file__).parent.parent.parent / "tests/fixtures/data_2023_2026.csv",
-        #     parse_dates=["time"],
-        #     date_format="%Y-%m-%d",
-        # ).rename(columns={"time": "date"})
-        # df["city_name"] = "Saint Petersburg"
-        # df["latitude"] = 59.57
-        # df["longitude"] = 30.19
 
-        # Далее без изменений
         city_dfs = {
             city: group.reset_index(drop=True)
             for city, group in df.groupby("city_name")
@@ -116,7 +165,7 @@ class Trainer:
                 print(f"Training {target} for {city}...")
                 lat = city_df.iloc[0]["latitude"]
                 lon = city_df.iloc[0]["longitude"]
-                city_coords = f"{lat},{lon}"
+                city_coords = format_city_key(lat, lon)
                 X = city_df[["date", "latitude", "longitude"]]
                 y = city_df[target]
                 if TRUE_TRAIN:
@@ -131,16 +180,7 @@ class Trainer:
                         order=(2, 1, 0),
                     )
                 model.fit(X, y)
-                # WARNING заменить на название города или его id?
                 ensemble.register_model(target=target, model=model, city=city_coords)
-        # пример:
-        # for target in TARGETS:
-        #     X, y = load_training_data(target)
-        #     tuner = XGBTuner(target=target, n_trials=50)
-        #     result = tuner.tune(X, y)
-        #     model = XGBForecaster(params=result.best_params)
-        #     model.fit(X, y)
-        #     ensemble.register_model(target, model)
         return ensemble
 
     def _save(self, ensemble: ForecasterGate, version: str) -> None:
