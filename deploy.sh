@@ -195,8 +195,9 @@ resolve_cluster_paths() {
     TF_STATE="$TF_DIR/states/${NAME_PREFIX}.tfstate"
     INVENTORY_FILE="$ANSIBLE_DIR/inventory.${NAME_PREFIX}.ini"
   fi
-  # Jenkins keeps state outside its disposable checkout. CLI defaults stay unchanged.
-  if [[ -n "${WEATHER_TF_STATE_DIR:-}" ]]; then
+  # Jenkins keeps state outside its disposable checkout. The live weather-forecast
+  # CLI state stays in the repository even if WEATHER_TF_STATE_DIR is set.
+  if [[ -n "${WEATHER_TF_STATE_DIR:-}" && "$NAME_PREFIX" != "weather-forecast" ]]; then
     local state_dir
     state_dir="$(normalize_path "$WEATHER_TF_STATE_DIR")"
     [[ "$state_dir" == /* ]] || die "WEATHER_TF_STATE_DIR must be an absolute path."

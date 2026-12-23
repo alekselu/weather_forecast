@@ -1,19 +1,50 @@
+def deployEnv(String phase = '') {
+    def values = [
+        "NAME_PREFIX=${params.NAME_PREFIX}",
+        "WORKERS=${params.WORKERS}",
+        "CONTROL_FLAVOR=${params.CONTROL_FLAVOR}",
+        "WORKER_FLAVOR=${params.WORKER_FLAVOR}",
+        "SSH_JUMP_HOST=${params.SSH_JUMP_HOST}",
+        "USE_PREBUILT_IMAGES=${params.USE_PREBUILT_IMAGES}",
+        "WEATHER_TF_STATE_DIR=${env.WEATHER_TF_STATE_DIR ?: env.HOME + '/.local/state/weather-forecast/terraform'}",
+        "WEATHER_PREBUILT_DIR=${env.WEATHER_PREBUILT_DIR ?: env.HOME + '/.local/share/weather-forecast/prebuilt'}",
+    ]
+    if (phase) {
+        values << "DEPLOY_PHASE=${phase}"
+    }
+    return values
+}
+
+def withDeployCredentials(Closure body) {
+    withCredentials([
+        file(credentialsId: 'weather-openstack-env', variable: 'CLOUD_PROJECT_ENV'),
+        sshUserPrivateKey(
+            credentialsId: 'weather-openstack-ssh-key',
+            keyFileVariable: 'SSH_KEY_PATH',
+            usernameVariable: 'SSH_USER'
+        ),
+    ]) {
+        body()
+    }
+}
+
 def deployStage(String phase, boolean saveEndpoints = false) {
-    withEnv(["DEPLOY_PHASE=${phase}"]) {
-        sh label: "deploy.sh stage ${phase}", script: '''#!/usr/bin/env bash
+    withDeployCredentials {
+        withEnv(deployEnv(phase)) {
+            sh label: "deploy.sh stage ${phase}", script: '''#!/usr/bin/env bash
 set -euo pipefail
-export WEATHER_TF_STATE_DIR="${WEATHER_TF_STATE_DIR:-$HOME/.local/state/weather-forecast/terraform}"
-export WEATHER_PREBUILT_DIR="${WEATHER_PREBUILT_DIR:-$HOME/.local/share/weather-forecast/prebuilt}"
 bash deploy.sh stage "$DEPLOY_PHASE"
 '''
-    }
-    if (saveEndpoints) {
-        sh label: 'Save deployment endpoints', script: '''#!/usr/bin/env bash
+        }
+        if (saveEndpoints) {
+            withEnv(deployEnv()) {
+                sh label: 'Save deployment endpoints', script: '''#!/usr/bin/env bash
 set -euo pipefail
-export WEATHER_TF_STATE_DIR="${WEATHER_TF_STATE_DIR:-$HOME/.local/state/weather-forecast/terraform}"
 mkdir -p .deploy/jenkins-results
 bash deploy.sh stage endpoints | tee ".deploy/jenkins-results/${BUILD_NUMBER}.txt"
 '''
+            }
+        }
     }
 }
 
@@ -33,13 +64,11 @@ pipeline {
         string(name: 'CONTROL_FLAVOR', defaultValue: 'm1.medium', description: 'OpenStack control-plane flavor.')
         string(name: 'WORKER_FLAVOR', defaultValue: 'm1.small', description: 'OpenStack worker flavor.')
         string(name: 'SSH_JUMP_HOST', defaultValue: '', description: 'Optional SSH jump host, when internal IPs are not directly reachable.')
-        booleanParam(name: 'PREFLIGHT_ONLY', defaultValue: false, description: 'Check the environment and quotas without provisioning VMs.')
-        booleanParam(name: 'USE_PREBUILT_IMAGES', defaultValue: false, description: 'Use existing image archives instead of rebuilding them with Docker.')
+        booleanParam(name: 'PREFLIGHT_ONLY', defaultValue: true, description: 'Check the environment and quotas without provisioning VMs.')
+        booleanParam(name: 'USE_PREBUILT_IMAGES', defaultValue: true, description: 'Use existing image archives instead of rebuilding them with Docker.')
     }
 
     environment {
-        CLOUD_PROJECT_ENV = credentials('weather-openstack-env')
-        SSH_KEY_PATH = credentials('weather-openstack-ssh-key')
         TF_IN_AUTOMATION = '1'
         ANSIBLE_FORCE_COLOR = 'false'
     }
@@ -51,6 +80,9 @@ pipeline {
                     if (!(params.NAME_PREFIX ==~ /[a-z][a-z0-9-]*/) ||
                         !(params.WORKERS ==~ /[1-9][0-9]*/)) {
                         error('Use a lowercase resource prefix and a positive worker count.')
+                    }
+                    if (params.NAME_PREFIX == 'weather-forecast') {
+                        error('NAME_PREFIX=weather-forecast is reserved for the live stand.')
                     }
                     currentBuild.description = "${params.NAME_PREFIX}, ${params.WORKERS} worker(s)"
                 }
