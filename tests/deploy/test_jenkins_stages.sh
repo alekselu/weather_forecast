@@ -118,6 +118,15 @@ if bash "$project/deploy.sh" stage infrastructure; then
   exit 1
 fi
 
+# The live weather-forecast CLI keeps the repository state even if Jenkins state dir is set.
+: > "$TRACE"
+NAME_PREFIX=weather-forecast bash "$project/deploy.sh" deploy
+grep -Fq "apply -state=$project/infra/terraform/terraform.tfstate" "$TRACE"
+if grep -Fq "apply -state=$WEATHER_TF_STATE_DIR/weather-forecast.tfstate" "$TRACE"; then
+  printf 'Live weather-forecast deploy used the Jenkins state directory\n' >&2
+  exit 1
+fi
+
 # The established command still uses the original state path and untagged playbook.
 : > "$TRACE"
 unset WEATHER_TF_STATE_DIR

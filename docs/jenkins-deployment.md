@@ -24,7 +24,7 @@ python scripts/jenkins-wsl-relay.py --distribution Ubuntu
 Jenkins LTS установлен в Ubuntu WSL в `~/.local/share/weather-jenkins/`. Job `weather-forecast-deploy` настроена на локальный Git-репозиторий и ветку `codex/jenkins-openstack-deploy`. Учётные данные внесены в Jenkins Credentials Store с согласия владельца.
 
 - [Открыть Job](http://127.0.0.1:18088/job/weather-forecast-deploy/)
-- Пользователь Jenkins — `admin`. Пароль хранится в локальном файле `~/.local/share/weather-jenkins/home/local-admin-password` с правами 600. Для просмотра выполните в WSL `cat ~/.local/share/weather-jenkins/home/local-admin-password`.
+- Пользователь Jenkins — `admin`. Пароль хранится локально вне Git.
 - Для запуска controller после перезагрузки выполните в WSL `~/.local/share/weather-jenkins/start.sh`. При необходимости запустите relay из Windows приведённой выше командой.
 
 Первый реальный запуск Job с `PREFLIGHT_ONLY=true` получил квоты OpenStack через VPN. Проверка образов завершилась ошибкой, поскольку Docker daemon недоступен и архивы приложения отсутствуют в workspace. Облачные VM в этом запуске не создавались.
@@ -38,7 +38,7 @@ Jenkins LTS установлен в Ubuntu WSL в `~/.local/share/weather-jenkin
 | `weather-openstack-env` | Secret file | Файл с OpenStack-переменными из соседнего `cloud-project/.env`: `OS_AUTH_URL`, `OS_USERNAME`, `OS_PASSWORD`, `OS_PROJECT_NAME`, параметры домена и при необходимости сети/ключа. |
 | `weather-openstack-ssh-key` | SSH Username with private key | Приватный SSH-ключ OpenStack, пользователь `ubuntu`. Ключ должен поддерживать неинтерактивный запуск. |
 
-Pipeline передаёт пути к временным защищённым файлам через `CLOUD_PROJECT_ENV` и `SSH_KEY_PATH`. Используйте доверенный исходный код Job и credentials только для него. Не добавляйте секреты в Git или параметры Job.
+Pipeline передаёт путь к OpenStack env через Secret file `CLOUD_PROJECT_ENV` и путь к SSH-ключу через `sshUserPrivateKey` / `SSH_KEY_PATH`. Используйте доверенный исходный код Job и credentials только для него. Не добавляйте секреты в Git или параметры Job.
 
 Если нужен доступ к приватному Git-репозиторию, добавьте отдельные SCM credentials при настройке Job.
 
@@ -47,10 +47,10 @@ Pipeline передаёт пути к временным защищённым ф
 1. В Jenkins выберите **New Item → Pipeline**, имя `weather-forecast-deploy`.
 2. В разделе **Pipeline** выберите **Pipeline script from SCM**.
 3. SCM — Git, URL — `https://github.com/alekselu/weather_forecast.git`.
-4. Branch Specifier — ветка с этим `Jenkinsfile` (после объединения `*/feat/openstack-k8s-deploy`).
+4. Branch Specifier — `*/codex/jenkins-openstack-deploy` до merge, после объединения `*/feat/openstack-k8s-deploy`.
 5. Script Path — `Jenkinsfile`. Нажмите **Save**.
 
-При создании Job через UI первый **Build Now** загружает параметры из Jenkinsfile и выполняет полный деплой со стандартными значениями. После этого доступна кнопка **Build with Parameters**. Для первого запуска используйте стандартные значения либо задайте параметры Job заранее:
+Первый запуск делайте через **Build with Parameters** с `PREFLIGHT_ONLY=true`. Стандартные значения больше не создают VM. Полный single-click deploy включайте отдельно: `PREFLIGHT_ONLY=false`, prefix `weather-jenkins`. Prefix `weather-forecast` Job отклоняет, живой стенд не трогает.
 
 | Параметр | По умолчанию | Назначение |
 |---|---|---|
@@ -59,12 +59,12 @@ Pipeline передаёт пути к временным защищённым ф
 | `CONTROL_FLAVOR` | `m1.medium` | Flavor control plane. |
 | `WORKER_FLAVOR` | `m1.small` | Flavor worker. |
 | `SSH_JUMP_HOST` | пусто | Jump host, если прямой SSH через VPN недоступен. |
-| `PREFLIGHT_ONLY` | false | Проверка окружения и квот без создания VM, если включена. |
-| `USE_PREBUILT_IMAGES` | false | Использовать готовые tar-архивы из `.deploy/images/` даже при доступном Docker; требуется полный набор образов для соответствующей версии приложения. |
+| `PREFLIGHT_ONLY` | true | Проверка окружения и квот без создания VM. Для полного deploy выключите параметр. |
+| `USE_PREBUILT_IMAGES` | true | Использовать готовые tar-архивы даже при доступном Docker; требуется полный набор образов для соответствующей версии приложения. |
 
-Для повторных демонстраций разместите архивы в постоянном каталоге `~/.local/share/weather-forecast/prebuilt/images/`, а бинарник `k0s` и `k0s-images.tar` в его корне. Jenkins подключает этот кэш к новой workspace при `USE_PREBUILT_IMAGES=true`. Другой абсолютный каталог задаётся через `WEATHER_PREBUILT_DIR`.
+Для повторных демонстраций разместите архивы в постоянном каталоге `~/.local/share/weather-forecast/prebuilt/images/`, а бинарник `k0s` и `k0s-images.tar` в его корне. Jenkins подключает этот кэш к новой workspace при `USE_PREBUILT_IMAGES=true`. Другой абсолютный каталог задаётся через `WEATHER_PREBUILT_DIR`. Без Docker и без этого кэша preflight остановится до Terraform.
 
-При ограниченных квотах можно начать с Preflight. По умолчанию Job создаёт отдельный кластер с префиксом `weather-jenkins`. Для повторного запуска используйте тот же префикс, ключ и flavor. Уменьшение количества worker VM блокируется при наличии сохранённого состояния.
+При ограниченных квотах начинайте с Preflight. Полный запуск создаёт отдельный кластер с префиксом `weather-jenkins` и не изменяет живой `weather-forecast-*`. Для повторного запуска используйте тот же префикс, ключ и flavor. Уменьшение количества worker VM блокируется при наличии сохранённого состояния.
 
 ## 4. Terraform state и перезапуски
 
@@ -74,7 +74,7 @@ Pipeline передаёт пути к временным защищённым ф
 ~/.local/state/weather-forecast/terraform/weather-jenkins.tfstate
 ```
 
-Для другого расположения определите на агенте абсолютную переменную `WEATHER_TF_STATE_DIR`. Каталог должен сохраняться после очистки workspace, обновления Jenkins и повторных запусков Job. Сделайте закрытую резервную копию state; в архивы Jenkins state не включается.
+Для другого расположения определите на агенте абсолютную переменную `WEATHER_TF_STATE_DIR`. Каталог должен сохраняться после очистки workspace, обновления Jenkins и повторных запусков Job. Сделайте закрытую резервную копию state; в архивы Jenkins state не включается. Для `NAME_PREFIX=weather-forecast` override не применяется: CLI живого стенда продолжает использовать `infra/terraform/terraform.tfstate`.
 
 Обычные команды `deploy.sh deploy` и `deploy.sh update` сохраняют прежние пути состояния. Для управления кластером Jenkins из CLI указывайте те же `NAME_PREFIX`, `WEATHER_TF_STATE_DIR`, SSH-ключ и OpenStack credentials. Если в OpenStack уже есть ресурсы выбранного префикса, восстановите соответствующий state до первого запуска Job. Preflight обнаруживает существующие VM или security group при отсутствии файла state и останавливает запуск.
 
